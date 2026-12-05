@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "concepts": [
+    {
+      "name": "case",
+      "definition": "One imaging study opened in the workspace, named by a server-issued case id and bound to the SHA-256 of its image."
+    },
+    {
+      "name": "artifact version",
+      "definition": "The revision counter of a case. Every write names the version it was made against and is refused once the case has moved on."
+    },
+    {
+      "name": "workspace",
+      "definition": "The local store of cases with their measurements, notes, evidence and revisions, kept in one SQLite file on the operator's machine."
+    },
+    {
+      "name": "origin",
+      "definition": "The scheme, host and port a browser page was loaded from, as sent in the Origin header. The backend serves only the origins in its allowed set."
+    },
+    {
+      "name": "reference",
+      "definition": "The curated public case served as a hash-checked volume with two surfaces. It is a preview of curated annotations, never an inferred segmentation."
+    },
+    {
+      "name": "brief",
+      "definition": "The Markdown summary of one case, rendered from persisted state at the revision it names."
+    }
+  ]
+}

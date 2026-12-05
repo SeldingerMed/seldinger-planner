@@ -1,0 +1,38 @@
+{
+  "name": "seldinger-planner",
+  "language": [
+    "typescript",
+    "python"
+  ],
+  "ignore": [
+    "node_modules",
+    "package.json",
+    "package-lock.json",
+    "uv.lock",
+    "web/package-lock.json",
+    "web/dist",
+    "artifacts",
+    "data"
+  ],
+  "tests": [
+    {
+      "language": "typescript",
+      "cwd": "web",
+      "test": "npx vitest run -t {filter}",
+      "testJson": "npx vitest run -t {filter} --reporter=json --outputFile={out}"
+    },
+    {
+      "language": "python",
+      "test": "if [ -x .venv/bin/python ]; then PY=.venv/bin/python; else PY=python; fi; $PY -m pytest -q -k {filter}",
+      "testJson": "if [ -x .venv/bin/python ]; then PY=.venv/bin/python; else PY=python; fi; $PY -m pytest -q -k {filter} --junitxml={out}",
+      "testFilterForm": "pytest"
+    }
+  ],
+  "lexiconSources": {
+    "paths": [
+      "README.md",
+      "AGENTS.md"
+    ]
+  },
+  "telemetry": false
+}

@@ -1,0 +1,11 @@
+{
+  "name": "seldinger-planner-devtools",
+  "private": true,
+  "description": "Dev tooling only (Coherence agent guardrails). The web app's own package is web/package.json; the Python package is planner/.",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "devDependencies": {
+    "@posthog/coherence": "1.18.0"
+  }
+}
