@@ -213,6 +213,22 @@ describe("lumenReplay contract and STL builders", () => {
     const badIdentity = sampleEnvelope();
     badIdentity.artifact_version = "999";
     expect(() => parseLumenNavReplay(badIdentity, identity)).toThrow(/identity/);
+
+    const badWarp = sampleEnvelope();
+    badWarp.current.result.warp_version = "0.0.0";
+    expect(() => parseLumenNavReplay(badWarp, identity)).toThrow(/provenance/);
+
+    const badParamMatch = sampleEnvelope();
+    badParamMatch.current.parameters.wire = "0.035";
+    expect(() => parseLumenNavReplay(badParamMatch, identity)).toThrow(/disagrees with saved parameters/);
+
+    const badOutcomeMax = sampleEnvelope();
+    badOutcomeMax.current.result.outcome.peak_wall_force_n = 0.99;
+    expect(() => parseLumenNavReplay(badOutcomeMax, identity)).toThrow(/outcome metrics/);
+
+    const badStallLeft = sampleEnvelope();
+    badStallLeft.current.result.hotspots.stalls[0].left_mm = 99.0;
+    expect(() => parseLumenNavReplay(badStallLeft, identity)).toThrow(/left_mm/);
   });
 
   test("builds 3D STL wire and tip meshes with wall-force color grading", () => {

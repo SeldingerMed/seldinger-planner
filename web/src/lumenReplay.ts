@@ -9,6 +9,9 @@ import type { Vec3 } from "./obliqueSlice";
 import type { Identity } from "./territoryWorkflow";
 
 export const LUMEN_REPLAY_METHOD = "lumen_treenav_followpolicy_replay_v1";
+export const LUMEN_SOURCE_COMMIT = "199ed5a7feb9a3ac77fd889f892e0815bbb1e6d5";
+export const NEWTON_SOURCE_COMMIT = "6dfe7303d9ca50f7505cac31bee9885c813d89d7";
+export const WARP_VERSION = "1.16.0";
 export const WIRE_PRESETS = ["auto", "micro", "0.035"] as const;
 export type LumenWirePreset = (typeof WIRE_PRESETS)[number];
 export type LumenResolvedWire = "micro" | "0.035";
@@ -283,22 +286,40 @@ function parseOutcome(
   ) {
     throw new Error("Invalid replay outcome steps");
   }
+  const frameMaxOverlap = Math.max(...frames.map((f) => f.overlap_mm));
+  const framePeakWall = Math.max(...frames.map((f) => f.wall_n));
+  const frameMaxLag = Math.max(...frames.map((f) => f.torque_lag_deg));
+  const storedOffRoute = frames.filter((f) => f.off_route).length;
+  const bends = frames
+    .map((f) => f.bend_r_mm)
+    .filter((b): b is number => b !== null);
   if (
     !finite(raw.left_mm) ||
     raw.left_mm < 0 ||
     Math.abs(raw.left_mm - frames[frames.length - 1].left_mm) > 1e-2 ||
     !finite(raw.max_overlap_mm) ||
     raw.max_overlap_mm < 0 ||
+    Math.abs(raw.max_overlap_mm - frameMaxOverlap) > 1e-3 ||
     !finite(raw.peak_wall_force_n) ||
     raw.peak_wall_force_n < 0 ||
+    Math.abs(raw.peak_wall_force_n - framePeakWall) > 1e-5 ||
     !finite(raw.max_torque_lag_deg) ||
-    raw.max_torque_lag_deg < 0
+    raw.max_torque_lag_deg < 0 ||
+    Math.abs(raw.max_torque_lag_deg - frameMaxLag) > 0.15
   ) {
     throw new Error("Invalid replay outcome metrics");
   }
   let tightest_bend_mm: number | null = null;
-  if (raw.tightest_bend_mm !== null) {
-    if (!finite(raw.tightest_bend_mm) || raw.tightest_bend_mm <= 0) {
+  if (bends.length === 0) {
+    if (raw.tightest_bend_mm !== null) {
+      throw new Error("Outcome tightest_bend_mm set when no frame has bend_r_mm");
+    }
+  } else {
+    if (
+      !finite(raw.tightest_bend_mm) ||
+      raw.tightest_bend_mm <= 0 ||
+      Math.abs(raw.tightest_bend_mm - Math.min(...bends)) > 1e-2
+    ) {
       throw new Error("Invalid outcome tightest_bend_mm");
     }
     tightest_bend_mm = raw.tightest_bend_mm;
@@ -306,7 +327,7 @@ function parseOutcome(
   if (
     typeof raw.off_route_steps !== "number" ||
     !Number.isInteger(raw.off_route_steps) ||
-    raw.off_route_steps < 0 ||
+    raw.off_route_steps < storedOffRoute ||
     raw.off_route_steps > steps + 1 ||
     typeof raw.stall_count !== "number" ||
     !Number.isInteger(raw.stall_count) ||
@@ -342,10 +363,12 @@ function parseHotspots(
     if (typeof step !== "number" || !Number.isInteger(step) || !frameByStep.has(step)) {
       throw new Error("peak_wall_force hotspot step missing from stored frames");
     }
+    const wfFrame = frameByStep.get(step)!;
     if (
       !finite(raw.peak_wall_force.wall_n) ||
       raw.peak_wall_force.wall_n <= 0 ||
-      Math.abs(raw.peak_wall_force.wall_n - outcome.peak_wall_force_n) > 1e-5
+      Math.abs(raw.peak_wall_force.wall_n - outcome.peak_wall_force_n) > 1e-5 ||
+      Math.abs(raw.peak_wall_force.wall_n - wfFrame.wall_n) > 1e-5
     ) {
       throw new Error("Invalid peak_wall_force wall_n");
     }
@@ -365,11 +388,14 @@ function parseHotspots(
     if (typeof step !== "number" || !Number.isInteger(step) || !frameByStep.has(step)) {
       throw new Error("tightest_bend hotspot step missing from stored frames");
     }
+    const bendFrame = frameByStep.get(step)!;
     if (
       !finite(raw.tightest_bend.bend_r_mm) ||
       raw.tightest_bend.bend_r_mm <= 0 ||
       outcome.tightest_bend_mm === null ||
-      Math.abs(raw.tightest_bend.bend_r_mm - outcome.tightest_bend_mm) > 1e-2
+      bendFrame.bend_r_mm === null ||
+      Math.abs(raw.tightest_bend.bend_r_mm - outcome.tightest_bend_mm) > 1e-2 ||
+      Math.abs(raw.tightest_bend.bend_r_mm - bendFrame.bend_r_mm) > 1e-2
     ) {
       throw new Error("Invalid tightest_bend bend_r_mm");
     }
@@ -385,7 +411,8 @@ function parseHotspots(
   if (
     !Array.isArray(raw.stalls) ||
     raw.stalls.length > MAX_STALL_HOTSPOTS ||
-    outcome.stall_count < raw.stalls.length
+    outcome.stall_count < raw.stalls.length ||
+    (outcome.stall_count <= MAX_STALL_HOTSPOTS && raw.stalls.length !== outcome.stall_count)
   ) {
     throw new Error("Invalid stall hotspots");
   }
@@ -406,7 +433,12 @@ function parseHotspots(
     if (item.reason !== "off_route" && item.reason !== "pullback_probe") {
       throw new Error("Invalid stall hotspot reason");
     }
-    if (!finite(item.left_mm) || item.left_mm < 0) {
+    const stallFrame = frameByStep.get(step)!;
+    if (
+      !finite(item.left_mm) ||
+      item.left_mm < 0 ||
+      Math.abs(item.left_mm - stallFrame.left_mm) > 1e-2
+    ) {
       throw new Error("Invalid stall hotspot left_mm");
     }
     stalls.push({
@@ -424,12 +456,9 @@ function parseResult(raw: unknown): LumenNavReplayResult {
   if (
     !hex64(raw.job_sha256) ||
     raw.method !== LUMEN_REPLAY_METHOD ||
-    typeof raw.lumen_commit !== "string" ||
-    !raw.lumen_commit ||
-    typeof raw.newton_commit !== "string" ||
-    !raw.newton_commit ||
-    typeof raw.warp_version !== "string" ||
-    !raw.warp_version ||
+    raw.lumen_commit !== LUMEN_SOURCE_COMMIT ||
+    raw.newton_commit !== NEWTON_SOURCE_COMMIT ||
+    raw.warp_version !== WARP_VERSION ||
     raw.clinical_validation !== false ||
     raw.device_calibrated !== false ||
     raw.operator_confirmation_required !== true ||
@@ -656,6 +685,23 @@ export function parseLumenNavReplay(
             })(),
     max_steps: p.max_steps,
   };
+  const result = parseResult(cur.result);
+  const expectedEntrySource =
+    parameters.entry_ras === null ? "auto_caudal" : "operator";
+  const expectedGuideMode =
+    parameters.guide_radius_mm === null ? "auto" : "explicit_mm";
+  if (
+    dist3(result.target_ras, parameters.target_ras) > 1e-3 ||
+    result.entry_source !== expectedEntrySource ||
+    result.guide_mode !== expectedGuideMode ||
+    (parameters.guide_radius_mm !== null &&
+      (result.guide_radius_mm === null ||
+        Math.abs(result.guide_radius_mm - parameters.guide_radius_mm) > 1e-6)) ||
+    result.wire_requested !== parameters.wire ||
+    result.max_steps !== parameters.max_steps
+  ) {
+    throw new Error("Lumen navigation replay result disagrees with saved parameters");
+  }
   return {
     ...expected,
     kind: "lumen-nav-replay",
@@ -664,7 +710,7 @@ export function parseLumenNavReplay(
       result_id: cur.result_id,
       parameters,
       parameters_sha256: cur.parameters_sha256,
-      result: parseResult(cur.result),
+      result,
     },
   };
 }

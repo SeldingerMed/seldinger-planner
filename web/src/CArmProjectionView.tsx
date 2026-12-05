@@ -49,7 +49,8 @@ export default function CArmProjectionView({
   const wireKey = stable(wireOverlay);
   const [paint, setPaint] = useState<Paint | null>(null),
     [error, setError] = useState(""),
-    [overlayNote, setOverlayNote] = useState("");
+    [overlayNote, setOverlayNote] = useState(""),
+    [wireDrawn, setWireDrawn] = useState(false);
   const canvas = useRef<HTMLCanvasElement | null>(null);
   const ready = !!volume && !!view && !!isocenter && threshold !== null;
   const current =
@@ -125,6 +126,7 @@ export default function CArmProjectionView({
       setError("Simulated projection canvas could not be painted");
       return;
     }
+    const notes: string[] = [];
     try {
       const overlay = projectOverlay(view, isocenter, path, image);
       context.lineWidth = 1;
@@ -142,40 +144,43 @@ export default function CArmProjectionView({
       context.moveTo(cx, cy - 4);
       context.lineTo(cx, cy + 4);
       context.stroke();
-      let note = "";
-      if (wireOverlay && wireOverlay.wire.length >= 2) {
-        try {
-          const projectedWire = projectOverlay(
-            view,
-            isocenter,
-            wireOverlay.wire,
-            image,
-          );
-          context.lineWidth = 2;
-          context.strokeStyle = wireOverlay.offRoute ? "#ff6b4a" : "#22e5ff";
-          context.beginPath();
-          projectedWire.path.forEach(([x, y], index) =>
-            index === 0 ? context.moveTo(x, y) : context.lineTo(x, y),
-          );
-          context.stroke();
-          const tip = projectedWire.path[projectedWire.path.length - 1];
-          if (tip) {
-            context.fillStyle = wireOverlay.offRoute ? "#ff6b4a" : "#ffffff";
-            context.beginPath();
-            context.arc(tip[0], tip[1], 2.5, 0, Math.PI * 2);
-            context.fill();
-          }
-        } catch {
-          note =
-            " The Lumen replay wire cannot be projected in this view, so it is not drawn.";
-        }
-      }
-      setOverlayNote(note);
     } catch {
-      setOverlayNote(
+      notes.push(
         " The target path cannot be projected in this view, so it is not drawn.",
       );
     }
+    let drewWire = false;
+    if (wireOverlay && wireOverlay.wire.length >= 2) {
+      try {
+        const projectedWire = projectOverlay(
+          view,
+          isocenter,
+          wireOverlay.wire,
+          image,
+        );
+        context.lineWidth = 2;
+        context.strokeStyle = wireOverlay.offRoute ? "#ff6b4a" : "#22e5ff";
+        context.beginPath();
+        projectedWire.path.forEach(([x, y], index) =>
+          index === 0 ? context.moveTo(x, y) : context.lineTo(x, y),
+        );
+        context.stroke();
+        const tip = projectedWire.path[projectedWire.path.length - 1];
+        if (tip) {
+          context.fillStyle = wireOverlay.offRoute ? "#ff6b4a" : "#ffffff";
+          context.beginPath();
+          context.arc(tip[0], tip[1], 2.5, 0, Math.PI * 2);
+          context.fill();
+        }
+        drewWire = true;
+      } catch {
+        notes.push(
+          " The Lumen replay wire cannot be projected in this view, so it is not drawn.",
+        );
+      }
+    }
+    setWireDrawn(drewWire);
+    setOverlayNote(notes.join(""));
   }, [current, pathKey, wireKey]);
 
   if (!current || !view) {
@@ -217,7 +222,7 @@ export default function CArmProjectionView({
           the volume. Computed from this source; bone and calcium are not
           removed. Not an acquired angiogram. Image right is the patient&apos;s
           left at 0/0. Orange: target path. Blue cross: isocenter.
-          {wireOverlay && !overlayNote.includes("replay wire")
+          {wireOverlay && wireDrawn
             ? ` ${wireOverlay.offRoute ? "Red" : "Cyan"}: Lumen replay wire (step ${wireOverlay.step}, ${wireOverlay.wallN.toFixed(3)} N).`
             : ""}
           {overlayNote}
