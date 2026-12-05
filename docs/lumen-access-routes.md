@@ -1,0 +1,39 @@
+# Lumen vascular-tree access routes (Phase 1)
+
+Phase 1 adds an isolated `.runtime/lumen-runtime` worker that installs the upstream Apache-2.0 `seldinger-lumen` package at a pinned commit and hash (`requirements/lumen.txt`), converts an accepted millimeter-calibrated binary vessel mask into a branching `VascularTree`, caches that tree by mask SHA-256, and ranks candidate geometric access routes to an operator-marked lesion target.
+
+These outputs are geometric pre-procedural planning diagnostics, not clinically validated vessel diameters, calibrated catheter compatibility determinations, or treatment recommendations.
+
+## Install and verify
+
+From the repository root:
+
+```sh
+uv venv --python 3.11 .runtime/lumen-runtime
+uv pip sync --python .runtime/lumen-runtime/bin/python --require-hashes requirements/lumen.txt
+env -u PYTHONPATH SELDINGER_RUN_LUMEN_TESTS=1 .runtime/lumen-runtime/bin/python -m pytest -q tests/lumen_runtime
+```
+
+This runtime does not install Newton, Warp, PyTorch, or trained model weights. Missing runtimes fail closed rather than substituting synthetic values.
+
+## Coordinate frame boundary
+
+Seldinger Planner stores source volumes, masks, landmarks, and C-arm projection geometry in patient **RAS** millimeters (`+x` right, `+y` anterior, `+z` superior). Lumen's `scan_import` pipeline operates in DICOM **LPS** millimeters (`+x` left, `+y` posterior, `+z` superior).
+
+`planner/lumen_contract.py` applies an explicit `diag(-1, -1, 1, 1)` transform (determinant `+1`, preserving surface handedness) at the worker boundary for source affines and anchors, and converts every extracted branch centerline, route polyline, guide-parking station, and C-arm working-view isocenter back to patient **RAS** millimeters.
+
+## Route ranking and diagnostics
+
+For each candidate route reaching the snapped lesion target (either from an operator-supplied access anchor or from auto-detected caudal leaf ends), `planner/lumen_routes.py` computes:
+
+- Total arc length, chord length, and tortuosity index (`length_mm / chord_mm`).
+- Minimum and median branch-blended lumen diameter (`2 * R(s, theta)` sampled around 16 circumferential rays), plus the RAS coordinate of the narrowest lumen pinch.
+- Tightest local bend radius on a 2 mm resampled polyline and its RAS coordinate.
+- Bifurcation count (tree nodes of degree >= 3) and worst deflection angle in degrees.
+- Guide catheter parking station (matching Lumen's `guide_start` / `auto_guide_start` semantics) and remaining distal microcatheter travel.
+- A low-foreshortening C-arm working-view proposal centered on the worst bifurcation (or tightest bend / target segment), using Planner's `dicom_xa_patient_longitude_latitude_ras_v1` convention.
+- A transparent additive score (`score_components`: length, caliber, tortuosity, bend, junction) whose components sum to `score`.
+
+## Cache invalidation
+
+The extracted `VascularTree` asset and Lumen wall-error report are cached atomically under `<blob_dir>/lumen-cache/<mask_sha256>.json.gz`, bound to `algorithm_version`, `lumen_commit`, `mask_sha256`, `grid_shape`, and `affine_ras`. Accepting a new or SAM-corrected vessel mask changes `mask_sha256` and bypasses stale cached trees automatically.

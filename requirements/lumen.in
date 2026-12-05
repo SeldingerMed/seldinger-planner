@@ -1,0 +1,7 @@
+# Isolated Lumen vascular-tree and access-route worker runtime (Apache-2.0).
+numpy==2.4.6
+scipy==1.17.1
+nibabel==5.4.2
+scikit-image==0.26.0
+pytest==9.2.0
+seldinger-lumen @ https://github.com/SeldingerMed/seldinger-lumen/archive/199ed5a7feb9a3ac77fd889f892e0815bbb1e6d5.tar.gz
