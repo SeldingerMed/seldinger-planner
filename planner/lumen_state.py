@@ -88,6 +88,7 @@ class LumenLedger:
     def current(self, case_id, source_revision):
         with closing(_connect(self.db_path)) as conn:
             conn.execute("BEGIN")
+            # Deliberate existence check: raises GeometryConflict if the case was deleted.
             self.geometry._case(conn, case_id)
             row = conn.execute(
                 "SELECT * FROM lumen_route_results WHERE case_id=? ORDER BY rowid DESC LIMIT 1",

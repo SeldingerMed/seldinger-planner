@@ -240,6 +240,13 @@ def test_lumen_access_routes_in_local_brief_scalars_only(tmp_path, monkeypatch):
     assert "## Lumen vascular-tree access routes" in brief_json["markdown"]
     assert "polyline_ras" not in brief.text
 
+    # A corrupted Lumen row degrades local-brief to unavailable rather than failing the whole brief.
+    with sqlite3.connect(tmp_path.resolve() / "case.sqlite3") as conn:
+        conn.execute("UPDATE lumen_route_results SET result=?", ('{"corrupt":true}',))
+    degraded = client.get(f"/api/cases/{cid}/local-brief")
+    assert degraded.status_code == 200, degraded.text
+    assert degraded.json()["lumen_access_routes"] == {"status": "unavailable"}
+
 
 def test_lumen_access_routes_validation_and_grid_bounds(tmp_path, monkeypatch):
     client, _cid, route, body = _fixture(tmp_path, monkeypatch)

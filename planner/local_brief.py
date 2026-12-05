@@ -505,7 +505,14 @@ def register_local_brief(
         territories = {mode: freeze(read_territory(case_id, mode)) for mode in MODES}
         scene = freeze(read_scene(case_id))
         projection = freeze(read_projection(case_id)) if read_projection is not None else None
-        lumen = freeze(read_lumen(case_id)) if read_lumen is not None else None
+        lumen = None
+        if read_lumen is not None:
+            try:
+                lumen = freeze(read_lumen(case_id))
+            except HTTPException as exc:
+                if exc.status_code != 503:
+                    raise
+                lumen = None
         # Both or neither: a presence report means nothing without its registration.
         registration = presence = None
         if read_registration is not None and read_presence is not None:
