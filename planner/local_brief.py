@@ -481,6 +481,199 @@ def render_lumen_routes(lumen_summary) -> list[str]:
     return lines
 
 
+def project_lumen_nav_replay(identity, envelope) -> dict:
+    """Scalar-only projection of saved Lumen Phase 2 navigation replay: no frames or coordinates."""
+    from planner.lumen_contract import LUMEN_SOURCE_COMMIT, encoded
+    from planner.lumen_replay_contract import (
+        LUMEN_REPLAY_ALGORITHM_VERSION,
+        LUMEN_REPLAY_METHOD,
+        NEWTON_SOURCE_COMMIT,
+        PHYSICS_DISCLOSURE,
+        WARP_VERSION,
+    )
+
+    if envelope is None:
+        return {"status": "unavailable"}
+    if not isinstance(envelope, dict) or set(envelope) != {
+        *IDENTITY_KEYS,
+        "kind",
+        "current",
+    }:
+        raise ValueError("Invalid Lumen navigation replay envelope")
+    if envelope["kind"] != "lumen-nav-replay" or any(
+        envelope[k] != identity[k] for k in IDENTITY_KEYS
+    ):
+        raise ValueError("Lumen navigation replay identity contradicts brief")
+    current = envelope["current"]
+    status = current["status"]
+    if status == "not_computed":
+        if current != {"status": "not_computed", "result": None}:
+            raise ValueError("Contradictory absent Lumen navigation replay")
+        return {"status": status}
+    result_id = current["result_id"]
+    if not isinstance(result_id, str) or PLAN_ID.fullmatch(result_id) is None:
+        raise ValueError("Invalid Lumen navigation replay identifier")
+    if status == "stale":
+        if current != {"status": "stale", "result_id": result_id, "result": None}:
+            raise ValueError("Stale Lumen navigation replay carries values")
+        return {"status": status, "result_id": result_id}
+    if status != "current" or set(current) != {
+        "status",
+        "result_id",
+        "dependencies",
+        "parameters",
+        "parameters_sha256",
+        "result",
+    }:
+        raise ValueError("Unknown Lumen navigation replay state")
+    deps = current["dependencies"]
+    expected_deps = {
+        "case_id": identity["case_id"],
+        "image_sha256": identity["image_sha256"],
+        "artifact_version": identity["artifact_version"],
+        "source_revision": identity["reference_revision"],
+        "algorithm_version": LUMEN_REPLAY_ALGORITHM_VERSION,
+    }
+    if (
+        not isinstance(deps, dict)
+        or set(deps) != set(expected_deps) | {"masks"}
+        or any(deps.get(k) != v for k, v in expected_deps.items())
+    ):
+        raise ValueError("Lumen navigation replay dependencies contradict brief")
+    masks = deps["masks"]
+    if not isinstance(masks, dict) or set(masks) != {"vessel"}:
+        raise ValueError("Invalid Lumen navigation replay mask roles")
+    vessel_mask = masks["vessel"]
+    if (
+        not isinstance(vessel_mask, dict)
+        or set(vessel_mask) != {"candidate_id", "mask_sha256", "segmentation_revision"}
+        or not isinstance(vessel_mask["candidate_id"], str)
+        or re.fullmatch(r"[A-Za-z0-9_-]{1,80}", vessel_mask["candidate_id"]) is None
+        or not isinstance(vessel_mask["mask_sha256"], str)
+        or re.fullmatch(r"[a-f0-9]{64}", vessel_mask["mask_sha256"]) is None
+        or type(vessel_mask["segmentation_revision"]) is not int
+        or not 1 <= vessel_mask["segmentation_revision"] <= 9223372036854775807
+    ):
+        raise ValueError("Invalid Lumen navigation replay vessel mask identity")
+    if (
+        hashlib.sha256(encoded(current["parameters"]).encode()).hexdigest()
+        != current["parameters_sha256"]
+    ):
+        raise ValueError("Lumen navigation replay parameter hash differs")
+    result = current["result"]
+    if (
+        result["method"] != LUMEN_REPLAY_METHOD
+        or result["lumen_commit"] != LUMEN_SOURCE_COMMIT
+        or result["newton_commit"] != NEWTON_SOURCE_COMMIT
+        or result["warp_version"] != WARP_VERSION
+        or result["clinical_validation"] is not False
+        or result["device_calibrated"] is not False
+        or result["operator_confirmation_required"] is not True
+        or result["spatial_units"] != "mm"
+        or result["coordinate_system"] != "RAS"
+        or result["physics_disclosure"] != list(PHYSICS_DISCLOSURE)
+    ):
+        raise ValueError("Lumen navigation replay provenance flags failed")
+    outcome = result["outcome"]
+    hotspots = result["hotspots"]
+    return {
+        "status": "current",
+        "result_id": result_id,
+        "parameters_sha256": current["parameters_sha256"],
+        "method": result["method"],
+        "lumen_commit": result["lumen_commit"],
+        "newton_commit": result["newton_commit"],
+        "warp_version": result["warp_version"],
+        "clinical_validation": False,
+        "device_calibrated": False,
+        "operator_confirmation_required": True,
+        "entry_source": result["entry_source"],
+        "guide_mode": result["guide_mode"],
+        "guide_radius_mm": result["guide_radius_mm"],
+        "wire_requested": result["wire_requested"],
+        "wire_resolved": result["wire_resolved"],
+        "device_radius_mm": result["device_radius_mm"],
+        "wire_nodes": result["wire_nodes"],
+        "max_steps": result["max_steps"],
+        "route_length_mm": result["route_length_mm"],
+        "target_snap_distance_mm": result["target_snap_distance_mm"],
+        "wall_error_mm": result["wall_error_mm"],
+        "outcome": {
+            "reached": outcome["reached"],
+            "diverged": outcome["diverged"],
+            "steps": outcome["steps"],
+            "left_mm": outcome["left_mm"],
+            "max_overlap_mm": outcome["max_overlap_mm"],
+            "peak_wall_force_n": outcome["peak_wall_force_n"],
+            "tightest_bend_mm": outcome["tightest_bend_mm"],
+            "off_route_steps": outcome["off_route_steps"],
+            "stall_count": outcome["stall_count"],
+            "max_torque_lag_deg": outcome["max_torque_lag_deg"],
+        },
+        "hotspot_summary": {
+            "peak_wall_force_step": (
+                hotspots["peak_wall_force"]["step"]
+                if hotspots["peak_wall_force"] is not None
+                else None
+            ),
+            "tightest_bend_step": (
+                hotspots["tightest_bend"]["step"] if hotspots["tightest_bend"] is not None else None
+            ),
+            "stall_hotspot_count": len(hotspots["stalls"]),
+        },
+    }
+
+
+def render_lumen_nav_replay(replay_summary) -> list[str]:
+    from planner.carm_geometry import fixed
+
+    lines = ["## Lumen navigation replay", "", f"- Status: {replay_summary['status']}"]
+    for field in (
+        "result_id",
+        "parameters_sha256",
+        "lumen_commit",
+        "newton_commit",
+        "warp_version",
+    ):
+        if field in replay_summary:
+            lines.append(f"- {field}: `{replay_summary[field]}`")
+    if replay_summary["status"] != "current":
+        return [*lines, "", "No current Lumen navigation replay summary is included.", ""]
+    outcome = replay_summary["outcome"]
+    bend = (
+        f"{fixed(outcome['tightest_bend_mm'], 2)} mm"
+        if outcome["tightest_bend_mm"] is not None
+        else "straight"
+    )
+    guide = (
+        f"{replay_summary['guide_mode']} ({fixed(replay_summary['guide_radius_mm'], 2)} mm)"
+        if replay_summary["guide_radius_mm"] is not None
+        else f"{replay_summary['guide_mode']} (none)"
+    )
+    status_label = (
+        "diverged"
+        if outcome["diverged"]
+        else ("reached target" if outcome["reached"] else "incomplete")
+    )
+    lines += [
+        f"- Outcome: {status_label} in {outcome['steps']} / {replay_summary['max_steps']} steps (remaining {fixed(outcome['left_mm'], 2)} mm)",
+        f"- Wire: {replay_summary['wire_resolved']} (requested {replay_summary['wire_requested']}, radius {fixed(replay_summary['device_radius_mm'], 2)} mm, {replay_summary['wire_nodes']} nodes)",
+        f"- Entry / guide: {replay_summary['entry_source']} / {guide}",
+        f"- Route length / target snap (mm): {fixed(replay_summary['route_length_mm'], 1)} / {fixed(replay_summary['target_snap_distance_mm'], 2)}",
+        f"- Peak wall force (model N) / max overlap (mm): {fixed(outcome['peak_wall_force_n'], 4)} / {fixed(outcome['max_overlap_mm'], 3)}",
+        f"- Tightest bend radius / max torque lag: {bend} / {fixed(outcome['max_torque_lag_deg'], 1)} deg",
+        f"- Stalls / off-route steps: {outcome['stall_count']} / {outcome['off_route_steps']}",
+        "",
+        (
+            "Automated distal-30mm quasi-static wire replay on the accepted vessel tree."
+            " Model-referenced diagnostics only: not clinically validated injury thresholds,"
+            " full-length shaft dynamics, or treatment recommendations."
+        ),
+        "",
+    ]
+    return lines
+
+
 def register_local_brief(
     app,
     read_case,
@@ -493,7 +686,21 @@ def register_local_brief(
     read_registration=None,
     read_presence=None,
     read_lumen=None,
+    read_lumen_replay=None,
 ):
+    def _read_optional_lumen(reader, case_id):
+        if reader is None:
+            return None
+        for attempt in (0, 1):
+            try:
+                return freeze(reader(case_id))
+            except HTTPException as exc:
+                if exc.status_code == 503:
+                    return None
+                if exc.status_code != 409 or attempt:
+                    raise
+        return None
+
     def snapshot(case_id):
         case = freeze(read_case(case_id))
         planning = freeze(read_plan(case_id))
@@ -505,18 +712,8 @@ def register_local_brief(
         territories = {mode: freeze(read_territory(case_id, mode)) for mode in MODES}
         scene = freeze(read_scene(case_id))
         projection = freeze(read_projection(case_id)) if read_projection is not None else None
-        lumen = None
-        if read_lumen is not None:
-            for attempt in (0, 1):
-                try:
-                    lumen = freeze(read_lumen(case_id))
-                    break
-                except HTTPException as exc:
-                    if exc.status_code == 503:
-                        lumen = None
-                        break
-                    if exc.status_code != 409 or attempt:
-                        raise
+        lumen = _read_optional_lumen(read_lumen, case_id)
+        lumen_replay = _read_optional_lumen(read_lumen_replay, case_id)
         # Both or neither: a presence report means nothing without its registration.
         registration = presence = None
         if read_registration is not None and read_presence is not None:
@@ -544,7 +741,7 @@ def register_local_brief(
                 scene,
                 *(
                     envelope
-                    for envelope in (projection, registration, presence, lumen)
+                    for envelope in (projection, registration, presence, lumen, lumen_replay)
                     if envelope is not None
                 ),
             ]
@@ -561,6 +758,7 @@ def register_local_brief(
                 "presence": presence,
                 "scenarios": scenarios,
                 "lumen": lumen,
+                "lumen_replay": lumen_replay,
                 "numerical": {
                     kind: freeze(read_numerical(case_id, kind)) for kind in NUMERICAL_KINDS
                 }
@@ -578,6 +776,7 @@ def register_local_brief(
             projection = project_projection_plan(before["identity"], before["projection"])
             fusion = project_fusion(before["identity"], before["registration"], before["presence"])
             lumen_routes = project_lumen_routes(before["identity"], before["lumen"])
+            lumen_nav_replay = project_lumen_nav_replay(before["identity"], before["lumen_replay"])
             alternatives = project_scenarios(
                 before["identity"],
                 before["scenarios"],
@@ -638,6 +837,7 @@ def register_local_brief(
             lines += render_projection_plan(projection)
             lines += render_fusion(fusion)
             lines += render_lumen_routes(lumen_routes)
+            lines += render_lumen_nav_replay(lumen_nav_replay)
             lines += ["## Saved device alternatives", "", f"- Status: {alternatives['status']}"]
             for field in (
                 "scenario_revision",
@@ -692,6 +892,7 @@ def register_local_brief(
                     "projection_plan": projection,
                     "angiogram_fusion": fusion,
                     "lumen_access_routes": lumen_routes,
+                    "lumen_nav_replay": lumen_nav_replay,
                     "device_scenarios": alternatives,
                     "numerical_runs": numerical,
                     "markdown": "\n".join(lines),

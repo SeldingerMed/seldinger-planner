@@ -57,6 +57,8 @@ def _safe_warp_cache_dir() -> str | None:
     candidate = LUMEN_SOLVER_PYTHON.parent.parent / ".warp-cache"
     if candidate.is_symlink() or any(p.is_symlink() for p in candidate.parents):
         return None
+    if candidate.exists() and not candidate.is_dir():
+        return None
     if os.access(candidate.parent, os.W_OK):
         return str(candidate)
     return None
