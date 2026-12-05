@@ -15,6 +15,8 @@ import ReformatStudio from "./ReformatStudio";
 import CArmStudio from "./CArmStudio";
 import LumenAccessPanel from "./LumenAccessPanel";
 import type { LumenRouteHandoff } from "./lumenRoutes";
+import LumenReplayPanel from "./LumenReplayPanel";
+import type { LumenReplayCArmOverlay } from "./lumenReplay";
 import ProjectionOverlayStudio from "./ProjectionOverlayStudio";
 import AbdominalOverlayPanel from "./AbdominalOverlayPanel";
 import CoronaryCorrespondencePanel from "./CoronaryCorrespondencePanel";
@@ -77,6 +79,12 @@ export default function App() {
   }>({ owner: null, busy: false });
   const [lumenCArmHandoff, setLumenCArmHandoff] =
     useState<LumenRouteHandoff | null>(null);
+  const [lumenReplayActivity, setLumenReplayActivity] = useState<{
+    owner: symbol | null;
+    busy: boolean;
+  }>({ owner: null, busy: false });
+  const [lumenReplayOverlay, setLumenReplayOverlay] =
+    useState<LumenReplayCArmOverlay | null>(null);
   const [file, setFile] = useState<File | null>(null);
   const [nativeVolume, setNativeVolume] = useState<NativeVolume | null>(null);
   const [digest, setDigest] = useState("");
@@ -125,7 +133,8 @@ export default function App() {
     reformatActivity.busy ||
     carmActivity.busy ||
     overlayActivity.busy ||
-    lumenActivity.busy;
+    lumenActivity.busy ||
+    lumenReplayActivity.busy;
   const [error, setError] = useState("");
   const [conflict, setConflict] = useState(false);
   const workflowLocked = busy || draftDirty || conflict;
@@ -261,6 +270,23 @@ export default function App() {
     nativeSource?.reference_revision,
     reloadEpoch,
   ]);
+  const lumenReplayBusyChanged = useMemo(() => {
+    const owner = Symbol("lumen-replay-request-owner");
+    return (busy: boolean) =>
+      setLumenReplayActivity((prior) =>
+        busy
+          ? { owner, busy: true }
+          : prior.owner === owner
+            ? { owner, busy: false }
+            : prior,
+      );
+  }, [
+    caseState?.case_id,
+    caseState?.image_sha256,
+    caseState?.artifact_version,
+    nativeSource?.reference_revision,
+    reloadEpoch,
+  ]);
   function failVolume(message: string) {
     setNativeVolume(null);
     setTerritoryDirty(false);
@@ -268,6 +294,7 @@ export default function App() {
     setCarmDirty(false);
     setOverlayDirty(false);
     setLumenCArmHandoff(null);
+    setLumenReplayOverlay(null);
     setSegmentation(null);
     setReference(null);
     setRequestedReference(null);
@@ -311,6 +338,7 @@ export default function App() {
     setCarmDirty(false);
     setOverlayDirty(false);
     setLumenCArmHandoff(null);
+    setLumenReplayOverlay(null);
     setNativeVolume(null);
     setSegmentation(null);
     setA(null);
@@ -1031,6 +1059,7 @@ export default function App() {
             {nativeSource && (
               <a href="#lumen-access-routes">Access routes</a>
             )}
+            {nativeSource && <a href="#lumen-nav-replay">Nav replay</a>}
             {nativeSource && <a href="#carm-views">C-arm views</a>}
             {nativeSource && <a href="#angio-overlay">Angiogram overlay</a>}
             <a href="#manual-evidence">Evidence</a>
@@ -1085,6 +1114,28 @@ export default function App() {
             />
           )}
           {caseState && nativeSource && (
+            <LumenReplayPanel
+              caseState={caseState}
+              binding={nativeSource}
+              cursor={location}
+              disabled={
+                busy ||
+                conflict ||
+                geometryInputsDirty ||
+                deviceDirty ||
+                territoryDirty ||
+                reformatDirty ||
+                carmDirty ||
+                overlayDirty ||
+                planDirty ||
+                notes !== caseState.notes
+              }
+              onFocus={setFocus}
+              onOverlayCArm={setLumenReplayOverlay}
+              onBusy={lumenReplayBusyChanged}
+            />
+          )}
+          {caseState && nativeSource && (
             <CArmStudio
               caseState={caseState}
               binding={nativeSource}
@@ -1110,6 +1161,7 @@ export default function App() {
               onBusy={carmBusyChanged}
               lumenHandoff={lumenCArmHandoff}
               onConsumeLumenHandoff={() => setLumenCArmHandoff(null)}
+              lumenReplayOverlay={lumenReplayOverlay}
             />
           )}
           {caseState && nativeSource && (
