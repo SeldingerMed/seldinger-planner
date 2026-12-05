@@ -323,7 +323,7 @@ export default function CArmStudio({
       });
       setEditor((prior) => ({
         ...prior,
-        name: `Lumen route #${handoff.routeRank}`,
+        name: `Lumen route ${handoff.routeRank}`,
         primary_deg: String(handoff.primaryDeg),
         secondary_deg: String(handoff.secondaryDeg),
       }));

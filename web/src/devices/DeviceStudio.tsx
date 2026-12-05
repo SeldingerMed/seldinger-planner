@@ -475,6 +475,16 @@ export default function DeviceStudio({
   }, [view, canAnatomy, identity, caseState, sourceRevision]);
   const activeLumenRoutes =
     lumenRoutes?.key === identity ? lumenRoutes.result : null;
+  const lumenMeshes = useMemo(
+    () =>
+      view === "anatomy" && activeLumenRoutes
+        ? buildLumenRouteMeshes(activeLumenRoutes, lumenRank, {
+            showRoute: showLumenRoute,
+            showTree: showLumenTree,
+          })
+        : [],
+    [view, activeLumenRoutes, lumenRank, showLumenRoute, showLumenTree],
+  );
   const meshes = useMemo(() => {
     if (view === "anatomy" && !canAnatomy) return [];
     const rows: SceneMesh[] =
@@ -483,13 +493,8 @@ export default function DeviceStudio({
             m.id === "vessel" ? showVessel : showSac,
           )
         : [];
-    if (view === "anatomy" && activeLumenRoutes) {
-      rows.push(
-        ...buildLumenRouteMeshes(activeLumenRoutes, lumenRank, {
-          showRoute: showLumenRoute,
-          showTree: showLumenTree,
-        }),
-      );
+    if (lumenMeshes.length > 0) {
+      rows.push(...lumenMeshes);
     }
     if (selectedModel.value) {
       const g = selectedModel.value;
@@ -537,10 +542,7 @@ export default function DeviceStudio({
     anatomyMeshes,
     showVessel,
     showSac,
-    activeLumenRoutes,
-    lumenRank,
-    showLumenRoute,
-    showLumenTree,
+    lumenMeshes,
     selectedModel,
     device,
     compare,

@@ -126,6 +126,8 @@ export default function LumenAccessPanel({
           setError(
             "Saved Lumen access routes could not be verified. Recompute or reload the case.",
           );
+        } else {
+          setError("Saved Lumen access routes could not be loaded.");
         }
       }
     } finally {
