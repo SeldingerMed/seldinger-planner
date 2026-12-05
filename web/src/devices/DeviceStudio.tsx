@@ -35,6 +35,11 @@ import {
   parseLumenAccessRoutes,
   type LumenAccessRoutesResult,
 } from "../lumenRoutes";
+import {
+  buildReplayWireMeshes,
+  parseLumenNavReplay,
+  type LumenNavReplayResult,
+} from "../lumenReplay";
 
 type Props = {
   file: File | null;
@@ -185,7 +190,14 @@ export default function DeviceStudio({
     } | null>(null),
     [showLumenRoute, setShowLumenRoute] = useState(true),
     [showLumenTree, setShowLumenTree] = useState(false),
-    [lumenRank, setLumenRank] = useState(1);
+    [lumenRank, setLumenRank] = useState(1),
+    [lumenReplay, setLumenReplay] = useState<{
+      key: string;
+      result: LumenNavReplayResult;
+    } | null>(null),
+    [showLumenReplayWire, setShowLumenReplayWire] = useState(true),
+    [replayFrameIndex, setReplayFrameIndex] = useState(0),
+    [replayPlaying, setReplayPlaying] = useState(false);
   const [location, setLocation] = useState<Triple | null>(null),
     [focus, setFocus] = useState<Triple | null>(null),
     [error, setError] = useState(""),
@@ -473,8 +485,80 @@ export default function DeviceStudio({
       active = false;
     };
   }, [view, canAnatomy, identity, caseState, sourceRevision]);
+  useEffect(() => {
+    setLumenReplay(null);
+    setReplayFrameIndex(0);
+    setReplayPlaying(false);
+    if (
+      view !== "anatomy" ||
+      !canAnatomy ||
+      !caseState ||
+      !sourceRevision
+    )
+      return;
+    let active = true;
+    const expected = {
+      case_id: caseState.case_id,
+      image_sha256: caseState.image_sha256,
+      artifact_version: caseState.artifact_version,
+      reference_revision: sourceRevision,
+    };
+    (async () => {
+      try {
+        const raw = await api<unknown>(
+          `/cases/${encodeURIComponent(caseState.case_id)}/lumen/nav-replay`,
+        );
+        if (!active) return;
+        const parsed = parseLumenNavReplay(raw, expected);
+        if (parsed.current.status === "current") {
+          setLumenReplay({ key: identity, result: parsed.current.result });
+          setReplayFrameIndex(0);
+          setReplayPlaying(false);
+        }
+      } catch {
+        /* Absent or unavailable Lumen replay never blocks Device Studio. */
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [view, canAnatomy, identity, caseState, sourceRevision]);
   const activeLumenRoutes =
     lumenRoutes?.key === identity ? lumenRoutes.result : null;
+  const activeLumenReplay =
+    lumenReplay?.key === identity ? lumenReplay.result : null;
+  const replayFrameCount = activeLumenReplay?.frames.length ?? 0;
+  const safeReplayIndex =
+    replayFrameCount > 0
+      ? Math.max(0, Math.min(replayFrameCount - 1, replayFrameIndex))
+      : 0;
+  const activeReplayFrame =
+    activeLumenReplay && replayFrameCount > 0
+      ? activeLumenReplay.frames[safeReplayIndex]
+      : null;
+  useEffect(() => {
+    if (
+      view !== "anatomy" ||
+      !showLumenReplayWire ||
+      (replayPlaying && safeReplayIndex >= replayFrameCount - 1)
+    ) {
+      setReplayPlaying(false);
+    }
+  }, [view, showLumenReplayWire, replayPlaying, safeReplayIndex, replayFrameCount]);
+  useEffect(() => {
+    if (
+      !replayPlaying ||
+      view !== "anatomy" ||
+      !showLumenReplayWire ||
+      replayFrameCount <= 1
+    ) {
+      return;
+    }
+    const timer = setInterval(() => {
+      setReplayFrameIndex((prev) => Math.min(prev + 1, replayFrameCount - 1));
+    }, 140);
+    return () => clearInterval(timer);
+  }, [replayPlaying, view, showLumenReplayWire, replayFrameCount]);
   const lumenMeshes = useMemo(
     () =>
       view === "anatomy" && activeLumenRoutes
@@ -485,6 +569,25 @@ export default function DeviceStudio({
         : [],
     [view, activeLumenRoutes, lumenRank, showLumenRoute, showLumenTree],
   );
+  const lumenReplayMeshes = useMemo(() => {
+    if (view !== "anatomy" || !activeLumenReplay || !showLumenReplayWire) {
+      return [];
+    }
+    try {
+      return buildReplayWireMeshes(activeLumenReplay, safeReplayIndex, {
+        showWire: true,
+        showRoute: !activeLumenRoutes,
+      });
+    } catch {
+      return [];
+    }
+  }, [
+    view,
+    activeLumenReplay,
+    showLumenReplayWire,
+    safeReplayIndex,
+    activeLumenRoutes,
+  ]);
   const meshes = useMemo(() => {
     if (view === "anatomy" && !canAnatomy) return [];
     const rows: SceneMesh[] =
@@ -495,6 +598,9 @@ export default function DeviceStudio({
         : [];
     if (lumenMeshes.length > 0) {
       rows.push(...lumenMeshes);
+    }
+    if (lumenReplayMeshes.length > 0) {
+      rows.push(...lumenReplayMeshes);
     }
     if (selectedModel.value) {
       const g = selectedModel.value;
@@ -543,6 +649,7 @@ export default function DeviceStudio({
     showVessel,
     showSac,
     lumenMeshes,
+    lumenReplayMeshes,
     selectedModel,
     device,
     compare,
@@ -807,6 +914,59 @@ export default function DeviceStudio({
                       ))}
                     </select>
                   </label>
+                )}
+              </>
+            )}
+            {view === "anatomy" && activeLumenReplay && activeReplayFrame && (
+              <>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={showLumenReplayWire}
+                    onChange={(e) => {
+                      setShowLumenReplayWire(e.target.checked);
+                      if (!e.target.checked) setReplayPlaying(false);
+                    }}
+                  />
+                  Lumen replay wire
+                </label>
+                {showLumenReplayWire && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={replayFrameCount <= 1}
+                      onClick={() => {
+                        if (replayPlaying) {
+                          setReplayPlaying(false);
+                        } else {
+                          if (safeReplayIndex >= replayFrameCount - 1) {
+                            setReplayFrameIndex(0);
+                          }
+                          setReplayPlaying(true);
+                        }
+                      }}
+                    >
+                      {replayPlaying ? "Pause wire" : "Play wire"}
+                    </button>
+                    <label>
+                      Wire step {activeReplayFrame.step} /{" "}
+                      {activeLumenReplay.outcome.steps} (
+                      {activeReplayFrame.wall_n.toFixed(3)} N)
+                      <input
+                        type="range"
+                        aria-label="3D Lumen replay wire step"
+                        min={0}
+                        max={Math.max(0, replayFrameCount - 1)}
+                        step={1}
+                        disabled={replayFrameCount <= 1}
+                        value={safeReplayIndex}
+                        onChange={(e) => {
+                          setReplayPlaying(false);
+                          setReplayFrameIndex(Number(e.target.value));
+                        }}
+                      />
+                    </label>
+                  </>
                 )}
               </>
             )}

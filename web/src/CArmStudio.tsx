@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { NVImage } from "@niivue/niivue";
-import { api, WorkspaceRequestError, type CaseState } from "./api";
+import {
+  api,
+  RevisionConflictError,
+  WorkspaceRequestError,
+  type CaseState,
+} from "./api";
 import { stable, type Identity } from "./territoryWorkflow";
 import { parseScene } from "./reformatScene";
 import { createNativeSampler } from "./nativeSampling";
@@ -32,6 +37,7 @@ import {
   parseLumenAccessRoutes,
   type LumenRouteHandoff,
 } from "./lumenRoutes";
+import type { LumenReplayCArmOverlay } from "./lumenReplay";
 import CArmProjectionView from "./CArmProjectionView";
 import type { Vec3 } from "./obliqueSlice";
 import "./reformats.css";
@@ -50,6 +56,7 @@ type Props = {
   onDirtyChange?: (dirty: boolean) => void;
   lumenHandoff?: LumenRouteHandoff | null;
   onConsumeLumenHandoff?: () => void;
+  lumenReplayOverlay?: LumenReplayCArmOverlay | null;
 };
 type Draft = {
   key: string;
@@ -110,6 +117,7 @@ export default function CArmStudio({
   onDirtyChange,
   lumenHandoff = null,
   onConsumeLumenHandoff,
+  lumenReplayOverlay = null,
 }: Props) {
   const identity: Identity = {
     case_id: caseState.case_id,
@@ -346,10 +354,12 @@ export default function CArmStudio({
       const best = parsed.current.result.routes[0];
       if (!best) throw new Error("No ranked Lumen access route");
       applyLumenHandoff(buildCArmHandoff(best, owned));
-    } catch {
+    } catch (failure) {
       if (live.current === owned)
         notice(
-          "A current Lumen access route could not be copied. Compute access routes first.",
+          failure instanceof RevisionConflictError
+            ? "Case or Lumen access routes changed while reading. Reload the case first."
+            : "A current Lumen access route could not be copied. Compute access routes first.",
         );
     } finally {
       release();
@@ -745,6 +755,11 @@ export default function CArmStudio({
               view={editorView}
               isocenter={current.isocenter}
               path={current.path}
+              wireOverlay={
+                lumenReplayOverlay && lumenReplayOverlay.identityKey === key
+                  ? lumenReplayOverlay
+                  : null
+              }
               threshold={threshold}
               disabled={disabled}
             />

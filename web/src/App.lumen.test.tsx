@@ -53,6 +53,7 @@ vi.mock("./ReformatStudio", () => ({ default: () => <div /> }));
 vi.mock("./ProjectionOverlayStudio", () => ({ default: () => <div /> }));
 vi.mock("./AbdominalOverlayPanel", () => ({ default: () => <div /> }));
 vi.mock("./CoronaryCorrespondencePanel", () => ({ default: () => <div /> }));
+vi.mock("./LumenReplayPanel", () => ({ default: () => <div /> }));
 vi.mock("./LumenAccessPanel", () => ({
   default: ({
     onSendToCArm,
