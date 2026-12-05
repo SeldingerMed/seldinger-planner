@@ -27,6 +27,11 @@ import {
   type PlanView,
   type ProjectionSeries,
 } from "./projectionPlan";
+import {
+  buildCArmHandoff,
+  parseLumenAccessRoutes,
+  type LumenRouteHandoff,
+} from "./lumenRoutes";
 import CArmProjectionView from "./CArmProjectionView";
 import type { Vec3 } from "./obliqueSlice";
 import "./reformats.css";
@@ -43,6 +48,8 @@ type Props = {
   disabled?: boolean;
   onBusy?: (busy: boolean) => void;
   onDirtyChange?: (dirty: boolean) => void;
+  lumenHandoff?: LumenRouteHandoff | null;
+  onConsumeLumenHandoff?: () => void;
 };
 type Draft = {
   key: string;
@@ -101,6 +108,8 @@ export default function CArmStudio({
   disabled = false,
   onBusy,
   onDirtyChange,
+  lumenHandoff = null,
+  onConsumeLumenHandoff,
 }: Props) {
   const identity: Identity = {
     case_id: caseState.case_id,
@@ -288,6 +297,59 @@ export default function CArmStudio({
       if (live.current === owned)
         notice(
           "A current saved reformat path could not be copied. Save a reformat scene first.",
+        );
+    } finally {
+      release();
+    }
+  }
+  function applyLumenHandoff(handoff: LumenRouteHandoff) {
+    attempt(() => {
+      if (!current || !editable || !volume)
+        throw new Error("Load a verified source volume before applying a route");
+      const path = handoff.path.map((p) => [...p] as Vec3);
+      bounded(path);
+      if (path.some((p) => !inside(p)))
+        throw new Error("Lumen route path extends outside the loaded source");
+      const iso: Vec3 = [...handoff.isocenter] as Vec3;
+      if (!inside(iso))
+        throw new Error("Lumen route isocenter lies outside the loaded source");
+      setDraft({
+        ...current,
+        path,
+        isocenter: iso,
+        dirty: true,
+        confirmed: false,
+        error: "",
+      });
+      setEditor((prior) => ({
+        ...prior,
+        name: `Lumen route #${handoff.routeRank}`,
+        primary_deg: String(handoff.primaryDeg),
+        secondary_deg: String(handoff.secondaryDeg),
+      }));
+      callbacks.current.onDirtyChange?.(true);
+      onConsumeLumenHandoff?.();
+    }, "Lumen access route could not be applied to the C-arm draft");
+  }
+  async function copyLumenRoute() {
+    if (!current || !editable || !volume) return;
+    const owned = key,
+      release = begin();
+    try {
+      const parsed = parseLumenAccessRoutes(
+        await api(`/cases/${identity.case_id}/lumen/access-routes`),
+        identity,
+      );
+      if (live.current !== owned) return;
+      if (parsed.current.status !== "current")
+        throw new Error("No current Lumen access route");
+      const best = parsed.current.result.routes[0];
+      if (!best) throw new Error("No ranked Lumen access route");
+      applyLumenHandoff(buildCArmHandoff(best, owned));
+    } catch {
+      if (live.current === owned)
+        notice(
+          "A current Lumen access route could not be copied. Compute access routes first.",
         );
     } finally {
       release();
@@ -547,6 +609,13 @@ export default function CArmStudio({
               </button>
               <button
                 type="button"
+                onClick={() => void copyLumenRoute()}
+                disabled={!volume}
+              >
+                Copy Lumen access route
+              </button>
+              <button
+                type="button"
                 onClick={isocenterFromCursor}
                 disabled={!cursor}
               >
@@ -560,6 +629,27 @@ export default function CArmStudio({
                 Set isocenter to path centroid
               </button>
             </div>
+            {lumenHandoff && lumenHandoff.identityKey === key && (
+              <div className="native-actions" role="status">
+                <span>
+                  Lumen Route #{lumenHandoff.routeRank} ready (
+                  {lumenHandoff.angleLabel}).
+                </span>
+                <button
+                  type="button"
+                  disabled={!editable || !volume}
+                  onClick={() => applyLumenHandoff(lumenHandoff)}
+                >
+                  Apply Lumen route to draft
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onConsumeLumenHandoff?.()}
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
           </fieldset>
           <fieldset disabled={!editable}>
             <legend>View</legend>

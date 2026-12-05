@@ -242,7 +242,10 @@ def test_lumen_access_routes_in_local_brief_scalars_only(tmp_path, monkeypatch):
 
     # A corrupted Lumen row degrades local-brief to unavailable rather than failing the whole brief.
     with sqlite3.connect(tmp_path.resolve() / "case.sqlite3") as conn:
-        conn.execute("UPDATE lumen_route_results SET result=?", ('{"corrupt":true}',))
+        conn.execute(
+            "UPDATE lumen_route_results SET result=? WHERE case_id=?",
+            ('{"corrupt":true}', cid),
+        )
     degraded = client.get(f"/api/cases/{cid}/local-brief")
     assert degraded.status_code == 200, degraded.text
     assert degraded.json()["lumen_access_routes"] == {"status": "unavailable"}
