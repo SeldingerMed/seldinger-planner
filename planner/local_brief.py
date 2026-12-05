@@ -304,6 +304,183 @@ def project_scenarios(identity, envelope, geometry) -> dict:
     }
 
 
+def project_lumen_routes(identity, envelope) -> dict:
+    """Scalar-only projection of saved Lumen access routes: no polylines or coordinates."""
+    from planner.lumen_contract import LUMEN_ALGORITHM_VERSION, LUMEN_METHOD, encoded
+
+    if envelope is None:
+        return {"status": "unavailable"}
+    if not isinstance(envelope, dict) or set(envelope) != {
+        *IDENTITY_KEYS,
+        "kind",
+        "current",
+    }:
+        raise ValueError("Invalid Lumen access-routes envelope")
+    if envelope["kind"] != "lumen-access-routes" or any(
+        envelope[k] != identity[k] for k in IDENTITY_KEYS
+    ):
+        raise ValueError("Lumen access-routes identity contradicts brief")
+    current = envelope["current"]
+    status = current["status"]
+    if status == "not_computed":
+        if current != {"status": "not_computed", "result": None}:
+            raise ValueError("Contradictory absent Lumen access routes")
+        return {"status": status}
+    result_id = current["result_id"]
+    if not isinstance(result_id, str) or PLAN_ID.fullmatch(result_id) is None:
+        raise ValueError("Invalid Lumen access-routes identifier")
+    if status == "stale":
+        if current != {"status": "stale", "result_id": result_id, "result": None}:
+            raise ValueError("Stale Lumen access routes carry values")
+        return {"status": status, "result_id": result_id}
+    if status != "current" or set(current) != {
+        "status",
+        "result_id",
+        "dependencies",
+        "parameters",
+        "parameters_sha256",
+        "result",
+    }:
+        raise ValueError("Unknown Lumen access-routes state")
+    deps = current["dependencies"]
+    expected_deps = {
+        "case_id": identity["case_id"],
+        "image_sha256": identity["image_sha256"],
+        "artifact_version": identity["artifact_version"],
+        "source_revision": identity["reference_revision"],
+        "algorithm_version": LUMEN_ALGORITHM_VERSION,
+    }
+    if (
+        not isinstance(deps, dict)
+        or set(deps) != set(expected_deps) | {"masks"}
+        or any(deps.get(k) != v for k, v in expected_deps.items())
+    ):
+        raise ValueError("Lumen access-routes dependencies contradict brief")
+    masks = deps["masks"]
+    if not isinstance(masks, dict) or set(masks) != {"vessel"}:
+        raise ValueError("Invalid Lumen access-routes mask roles")
+    vessel_mask = masks["vessel"]
+    if (
+        not isinstance(vessel_mask, dict)
+        or set(vessel_mask) != {"candidate_id", "mask_sha256", "segmentation_revision"}
+        or not isinstance(vessel_mask["candidate_id"], str)
+        or re.fullmatch(r"[A-Za-z0-9_-]{1,80}", vessel_mask["candidate_id"]) is None
+        or not isinstance(vessel_mask["mask_sha256"], str)
+        or re.fullmatch(r"[a-f0-9]{64}", vessel_mask["mask_sha256"]) is None
+        or type(vessel_mask["segmentation_revision"]) is not int
+        or not 1 <= vessel_mask["segmentation_revision"] <= 9223372036854775807
+    ):
+        raise ValueError("Invalid Lumen access-routes vessel mask identity")
+    if (
+        hashlib.sha256(encoded(current["parameters"]).encode()).hexdigest()
+        != current["parameters_sha256"]
+    ):
+        raise ValueError("Lumen access-routes parameter hash differs")
+    result = current["result"]
+    if (
+        result["method"] != LUMEN_METHOD
+        or result["clinical_validation"] is not False
+        or result["device_calibrated"] is not False
+        or result["operator_confirmation_required"] is not True
+        or result["spatial_units"] != "mm"
+        or result["coordinate_system"] != "RAS"
+    ):
+        raise ValueError("Lumen access-routes provenance flags failed")
+    return {
+        "status": "current",
+        "result_id": result_id,
+        "parameters_sha256": current["parameters_sha256"],
+        "method": result["method"],
+        "lumen_commit": result["lumen_commit"],
+        "clinical_validation": False,
+        "device_calibrated": False,
+        "operator_confirmation_required": True,
+        "target_snap_distance_mm": result["target_snap_distance_mm"],
+        "wall_error_mm": result["wall_error_mm"],
+        "tree_node_count": result["tree_summary"]["node_count"],
+        "tree_edge_count": result["tree_summary"]["edge_count"],
+        "tree_total_length_mm": result["tree_summary"]["total_length_mm"],
+        "route_count": len(result["routes"]),
+        "routes": [
+            {
+                "rank": route["rank"],
+                "entry_source": route["entry_source"],
+                "length_mm": route["length_mm"],
+                "tortuosity_index": route["tortuosity_index"],
+                "min_lumen_diameter_mm": route["min_lumen_diameter_mm"],
+                "median_lumen_diameter_mm": route["median_lumen_diameter_mm"],
+                "tightest_bend_radius_mm": route["tightest_bend_radius_mm"],
+                "junction_count": route["junction_count"],
+                "worst_junction_angle_deg": route["worst_junction_angle_deg"],
+                "guide_parking_mode": route["guide_parking"]["mode"],
+                "guide_radius_mm": route["guide_parking"]["guide_radius_mm"],
+                "guide_park_distance_from_entry_mm": route["guide_parking"][
+                    "distance_from_entry_mm"
+                ],
+                "distal_micro_travel_mm": route["guide_parking"]["distal_micro_travel_mm"],
+                "working_view_focus": route["working_view"]["focus_kind"],
+                "working_view_angle_label": route["working_view"]["angle_label"],
+                "working_view_foreshortening_percent": route["working_view"][
+                    "foreshortening_percent"
+                ],
+                "score": route["score"],
+            }
+            for route in result["routes"]
+        ],
+    }
+
+
+def render_lumen_routes(lumen_summary) -> list[str]:
+    from planner.carm_geometry import fixed
+
+    lines = ["## Lumen vascular-tree access routes", "", f"- Status: {lumen_summary['status']}"]
+    for field in ("result_id", "parameters_sha256", "lumen_commit"):
+        if field in lumen_summary:
+            lines.append(f"- {field}: `{lumen_summary[field]}`")
+    if lumen_summary["status"] != "current":
+        return [*lines, "", "No current Lumen access-route summary is included.", ""]
+    wall = lumen_summary["wall_error_mm"]
+    lines += [
+        (
+            f"- Extracted vessel tree: {lumen_summary['tree_edge_count']} edges, "
+            f"{fixed(lumen_summary['tree_total_length_mm'], 1)} mm total length"
+        ),
+        f"- Wall fit error (median / p95 mm): {fixed(wall['median_mm'], 2)} / {fixed(wall['p95_mm'], 2)}",
+        f"- Target snap distance (mm): {fixed(lumen_summary['target_snap_distance_mm'], 2)}",
+        "",
+        (
+            "Geometric access diagnostics derived from the accepted vessel mask."
+            " Not clinically validated vessel measurements, calibrated device compatibility,"
+            " or treatment recommendations."
+        ),
+        "",
+    ]
+    for route in lumen_summary["routes"]:
+        bend = (
+            f"{fixed(route['tightest_bend_radius_mm'], 1)} mm"
+            if route["tightest_bend_radius_mm"] is not None
+            else "straight"
+        )
+        junc = (
+            f"{fixed(route['worst_junction_angle_deg'], 1)} deg ({route['junction_count']} junctions)"
+            if route["worst_junction_angle_deg"] is not None
+            else "none"
+        )
+        lines += [
+            f"### Route #{route['rank']} (score {fixed(route['score'], 2)})",
+            "",
+            f"- Entry mode: {route['entry_source']}",
+            f"- Length / tortuosity: {fixed(route['length_mm'], 1)} mm / {fixed(route['tortuosity_index'], 2)}",
+            f"- Lumen diameter (min / median mm): {fixed(route['min_lumen_diameter_mm'], 2)} / {fixed(route['median_lumen_diameter_mm'], 2)}",
+            f"- Tightest bend radius: {bend}",
+            f"- Worst junction angle: {junc}",
+            f"- Guide park / distal travel (mm): {fixed(route['guide_park_distance_from_entry_mm'], 1)} / {fixed(route['distal_micro_travel_mm'], 1)}",
+            f"- Suggested working view ({route['working_view_focus']}): {route['working_view_angle_label']} (foreshortening {fixed(route['working_view_foreshortening_percent'], 1)}%)",
+            "",
+        ]
+    return lines
+
+
 def register_local_brief(
     app,
     read_case,
@@ -315,6 +492,7 @@ def register_local_brief(
     read_projection=None,
     read_registration=None,
     read_presence=None,
+    read_lumen=None,
 ):
     def snapshot(case_id):
         case = freeze(read_case(case_id))
@@ -327,6 +505,7 @@ def register_local_brief(
         territories = {mode: freeze(read_territory(case_id, mode)) for mode in MODES}
         scene = freeze(read_scene(case_id))
         projection = freeze(read_projection(case_id)) if read_projection is not None else None
+        lumen = freeze(read_lumen(case_id)) if read_lumen is not None else None
         # Both or neither: a presence report means nothing without its registration.
         registration = presence = None
         if read_registration is not None and read_presence is not None:
@@ -354,7 +533,7 @@ def register_local_brief(
                 scene,
                 *(
                     envelope
-                    for envelope in (projection, registration, presence)
+                    for envelope in (projection, registration, presence, lumen)
                     if envelope is not None
                 ),
             ]
@@ -370,6 +549,7 @@ def register_local_brief(
                 "registration": registration,
                 "presence": presence,
                 "scenarios": scenarios,
+                "lumen": lumen,
                 "numerical": {
                     kind: freeze(read_numerical(case_id, kind)) for kind in NUMERICAL_KINDS
                 }
@@ -386,6 +566,7 @@ def register_local_brief(
             scene = project_scene(before["identity"], before["scene"])
             projection = project_projection_plan(before["identity"], before["projection"])
             fusion = project_fusion(before["identity"], before["registration"], before["presence"])
+            lumen_routes = project_lumen_routes(before["identity"], before["lumen"])
             alternatives = project_scenarios(
                 before["identity"],
                 before["scenarios"],
@@ -445,6 +626,7 @@ def register_local_brief(
             ]
             lines += render_projection_plan(projection)
             lines += render_fusion(fusion)
+            lines += render_lumen_routes(lumen_routes)
             lines += ["## Saved device alternatives", "", f"- Status: {alternatives['status']}"]
             for field in (
                 "scenario_revision",
@@ -498,6 +680,7 @@ def register_local_brief(
                     "scene": scene,
                     "projection_plan": projection,
                     "angiogram_fusion": fusion,
+                    "lumen_access_routes": lumen_routes,
                     "device_scenarios": alternatives,
                     "numerical_runs": numerical,
                     "markdown": "\n".join(lines),
