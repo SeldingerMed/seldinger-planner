@@ -39,3 +39,15 @@ For each candidate route reaching the snapped lesion target (either from an oper
 ## Cache invalidation
 
 The extracted `VascularTree` asset and Lumen wall-error report are cached atomically under `<blob_dir>/lumen-cache/<mask_sha256>.json.gz`, bound to `algorithm_version`, `lumen_commit`, `mask_sha256`, `grid_shape`, and `affine_ras`. Accepting a new or SAM-corrected vessel mask changes `mask_sha256` and bypasses stale cached trees automatically.
+
+## Endpoints
+
+- `GET /api/cases/{case_id}/lumen/access-routes`
+- `POST /api/cases/{case_id}/lumen/access-routes`
+
+Requests require a confirmed millimeter source, a current accepted vessel mask, exact `artifact_version` and `reference_revision`, and typed `parameters`: `target_ras` (required, checked against the trusted native grid), optional `entry_ras` (checked against the native grid and distinct from `target_ras`), optional `guide_radius_mm` (`0.5` to `15.0` mm, or `null` for Lumen auto parking), and `max_routes` (`1` to `5`, default `3`).
+
+Responses return `Cache-Control: no-store`. Out-of-grid anchors or schema violations return `422`; missing accepted vessel mask, non-millimeter units, or revision/dependency drift return `409`; concurrent native work returns `429`; worker failures, tampered outputs, or SQLite errors return sanitized `503` without storing a result. A post-compute `409` can follow persistence when case or source state changes right after the write and requires reloading saved state rather than assuming rollback. Accepting a newer vessel mask automatically marks previously stored access routes `stale`.
+
+`GET /api/cases/{case_id}/local-brief` includes a scalar-only `lumen_access_routes` summary and Markdown section with no polyline or coordinate arrays; if stored Lumen evidence is unavailable (`503`), the brief degrades `lumen_access_routes.status` to `"unavailable"` without failing the remaining sections.
+

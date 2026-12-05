@@ -182,15 +182,23 @@ def _write_cached_asset(
     ).encode("utf-8")
     fd, tmp_name = tempfile.mkstemp(prefix=".lumen-cache-", suffix=".tmp", dir=str(parent))
     tmp_path = Path(tmp_name)
+    handle_owned = False
     try:
         os.chmod(tmp_path, 0o600)
-        with os.fdopen(fd, "wb") as handle:
+        handle = os.fdopen(fd, "wb")
+        handle_owned = True
+        with handle:
             with gzip.GzipFile(fileobj=handle, mode="wb", mtime=0) as gz:
                 gz.write(payload)
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(tmp_path, cache_path)
     except OSError:
+        if not handle_owned:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
         try:
             tmp_path.unlink(missing_ok=True)
         except OSError:
