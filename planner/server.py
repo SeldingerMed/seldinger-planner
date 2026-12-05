@@ -72,6 +72,7 @@ def build_app(
     geometry_runner=None,
     anatomy_runner=None,
     lumen_runner=None,
+    lumen_replay_runner=None,
     projection_series_store=None,
     projection_frame_store=None,
 ):
@@ -290,6 +291,11 @@ def build_app(
     read_lumen = register_lumen_routes(
         app, db_path, image_sources, read_case, results_dir, runner=lumen_runner
     )
+    from planner.lumen_replay_server import register_lumen_replay_routes
+
+    read_lumen_replay = register_lumen_replay_routes(
+        app, db_path, image_sources, read_case, results_dir, runner=lumen_replay_runner
+    )
     from planner.territory_workflow_server import register_territory_workflow_routes
 
     read_territory = register_territory_workflow_routes(app, db_path, image_sources, read_case)
@@ -383,6 +389,7 @@ def build_app(
         read_registration,
         read_presence,
         read_lumen,
+        read_lumen_replay,
     )
 
     def planning_for_brief(case):

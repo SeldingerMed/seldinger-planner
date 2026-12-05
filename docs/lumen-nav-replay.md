@@ -31,3 +31,14 @@ env -u PYTHONPATH SELDINGER_RUN_LUMEN_SOLVER_TESTS=1 .runtime/lumen-solver-runti
 The lightweight API server never imports NumPy, NiBabel, Lumen, Warp, or Newton. If `.runtime/lumen-solver-runtime` is absent, the worker fails closed rather than synthesizing placeholder physics.
 
 Note on archive hash stability: `requirements/lumen-solver.in` pins `seldinger-lumen` and `newton` at immutable commit SHAs via GitHub's archive endpoint. If GitHub changes gzip archive serialization, regenerate `requirements/lumen-solver.txt` with `uv pip compile requirements/lumen-solver.in --python-version 3.11 --generate-hashes --output-file requirements/lumen-solver.txt`.
+
+## Endpoints
+
+- `GET /api/cases/{case_id}/lumen/nav-replay`
+- `POST /api/cases/{case_id}/lumen/nav-replay`
+
+Requests require a confirmed millimeter source, a current accepted vessel mask, exact `artifact_version` and `reference_revision`, and typed `parameters`: `target_ras` (required, checked against the trusted native grid), optional `entry_ras` (checked against the native grid and distinct from `target_ras`), `wire` (`"auto"`, `"micro"`, or `"0.035"`, default `"auto"`), optional `guide_radius_mm` (`0.5` to `15.0` mm, or `null` for Lumen auto parking), and `max_steps` (`20` to `300`, default `120`).
+
+Responses return `Cache-Control: no-store`. Out-of-grid anchors or schema violations return `422`; missing accepted vessel mask, non-millimeter units, or revision/dependency drift return `409`; concurrent native work returns `429`; worker failures, tampered outputs, or SQLite errors return sanitized `503` without storing a result. A post-compute `409` can follow persistence when case or source state changes right after the write and requires reloading saved state rather than assuming rollback. Accepting a newer vessel mask automatically marks previously stored replays `stale`.
+
+`GET /api/cases/{case_id}/local-brief` includes a scalar-only `lumen_nav_replay` summary and Markdown section with no frame arrays, wire nodes, or coordinates; if stored replay evidence is unavailable (`503`), the brief degrades `lumen_nav_replay.status` to `"unavailable"` without failing the remaining sections.
