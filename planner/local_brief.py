@@ -657,7 +657,7 @@ def render_lumen_nav_replay(replay_summary) -> list[str]:
     )
     lines += [
         f"- Outcome: {status_label} in {outcome['steps']} / {replay_summary['max_steps']} steps (remaining {fixed(outcome['left_mm'], 2)} mm)",
-        f"- Wire: {replay_summary['wire_resolved']} (requested {replay_summary['wire_requested']}, radius {fixed(replay_summary['device_radius_mm'], 2)} mm, {replay_summary['wire_nodes']} segments)",
+        f"- Wire: {replay_summary['wire_resolved']} (requested {replay_summary['wire_requested']}, radius {fixed(replay_summary['device_radius_mm'], 2)} mm, {replay_summary['wire_nodes']} nodes)",
         f"- Entry / guide: {replay_summary['entry_source']} / {guide}",
         f"- Route length / target snap (mm): {fixed(replay_summary['route_length_mm'], 1)} / {fixed(replay_summary['target_snap_distance_mm'], 2)}",
         f"- Peak wall force (model N) / max overlap (mm): {fixed(outcome['peak_wall_force_n'], 4)} / {fixed(outcome['max_overlap_mm'], 3)}",
