@@ -182,21 +182,17 @@ export default function LumenReplayPanel({
   const controlsDisabled = disabled || localBusy;
 
   useEffect(() => {
-    if (controlsDisabled) setPlaying(false);
-  }, [controlsDisabled]);
+    if (controlsDisabled || (playing && safeFrameIndex >= frameCount - 1)) {
+      setPlaying(false);
+    }
+  }, [controlsDisabled, playing, safeFrameIndex, frameCount]);
 
   useEffect(() => {
     if (!playing || !activeResult || frameCount <= 1 || controlsDisabled) {
       return;
     }
     const timer = setInterval(() => {
-      setFrameIndex((prev) => {
-        if (prev >= frameCount - 1) {
-          setPlaying(false);
-          return frameCount - 1;
-        }
-        return prev + 1;
-      });
+      setFrameIndex((prev) => Math.min(prev + 1, frameCount - 1));
     }, PLAYBACK_MS);
     return () => clearInterval(timer);
   }, [playing, activeResult, frameCount, controlsDisabled]);

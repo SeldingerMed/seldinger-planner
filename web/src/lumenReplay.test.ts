@@ -3,6 +3,7 @@ import {
   buildReplayWireMeshes,
   LUMEN_REPLAY_METHOD,
   parseLumenNavReplay,
+  PHYSICS_DISCLOSURE,
   wallForceColor,
   type LumenNavReplayResult,
 } from "./lumenReplay";
@@ -136,9 +137,7 @@ function sampleResult(): LumenNavReplayResult {
         torque_lag_deg: 4.0,
       },
     ],
-    physics_disclosure: [
-      "Simulates only the distal 30 mm of the guidewire driven kinematically at its proximal end.",
-    ],
+    physics_disclosure: [...PHYSICS_DISCLOSURE],
   };
 }
 
@@ -229,9 +228,23 @@ describe("lumenReplay contract and STL builders", () => {
     const badStallLeft = sampleEnvelope();
     badStallLeft.current.result.hotspots.stalls[0].left_mm = 99.0;
     expect(() => parseLumenNavReplay(badStallLeft, identity)).toThrow(/left_mm/);
+
+    const badDisclosure = sampleEnvelope();
+    badDisclosure.current.result.physics_disclosure = ["tampered"];
+    expect(() => parseLumenNavReplay(badDisclosure, identity)).toThrow(/physics_disclosure/);
+
+    const badSnapDist = sampleEnvelope();
+    badSnapDist.current.result.target_snap_distance_mm = 5.0;
+    expect(() => parseLumenNavReplay(badSnapDist, identity)).toThrow(/target_snap_distance_mm/);
+
+    const badEntryDrift = sampleEnvelope();
+    badEntryDrift.current.result.entry_ras = [50, 0, 4];
+    badEntryDrift.current.result.wire_start_ras = [50, 0, 4];
+    badEntryDrift.current.result.route_polyline_ras[0] = [50, 0, 4];
+    expect(() => parseLumenNavReplay(badEntryDrift, identity)).toThrow(/disagrees with saved parameters/);
   });
 
-  test("builds 3D STL wire and tip meshes with wall-force color grading", () => {
+  test("builds 3D STL wire and tip meshes safely even with duplicate consecutive nodes", () => {
     const res = sampleResult();
     const lowColor = wallForceColor(0.0, 0.5, false);
     const highColor = wallForceColor(0.5, 0.5, false);
@@ -250,6 +263,17 @@ describe("lumenReplay contract and STL builders", () => {
       // Binary STL header (80 bytes) + uint32 triangle count (4 bytes) + >= 1 triangle (50 bytes).
       expect(mesh.buffer.byteLength).toBeGreaterThanOrEqual(134);
     }
+
+    // Duplicate consecutive wire nodes must be deduplicated without throwing.
+    res.frames[0].nodes_ras = [
+      [0, 0, 4],
+      [0, 0, 4],
+      [0, 0, 8],
+      [0, 0, 8],
+      [0, 0, 12],
+    ];
+    const dedupMeshes = buildReplayWireMeshes(res, 0, { showWire: true, showRoute: false });
+    expect(dedupMeshes.map((m) => m.id)).toEqual(["lumen-replay-wire", "lumen-replay-tip"]);
 
     // Out-of-range frame index clamps safely to the last frame.
     const clamped = buildReplayWireMeshes(res, 999, { showWire: true, showRoute: false });

@@ -537,10 +537,14 @@ export default function DeviceStudio({
       ? activeLumenReplay.frames[safeReplayIndex]
       : null;
   useEffect(() => {
-    if (view !== "anatomy" || !showLumenReplayWire) {
+    if (
+      view !== "anatomy" ||
+      !showLumenReplayWire ||
+      (replayPlaying && safeReplayIndex >= replayFrameCount - 1)
+    ) {
       setReplayPlaying(false);
     }
-  }, [view, showLumenReplayWire]);
+  }, [view, showLumenReplayWire, replayPlaying, safeReplayIndex, replayFrameCount]);
   useEffect(() => {
     if (
       !replayPlaying ||
@@ -551,13 +555,7 @@ export default function DeviceStudio({
       return;
     }
     const timer = setInterval(() => {
-      setReplayFrameIndex((prev) => {
-        if (prev >= replayFrameCount - 1) {
-          setReplayPlaying(false);
-          return replayFrameCount - 1;
-        }
-        return prev + 1;
-      });
+      setReplayFrameIndex((prev) => Math.min(prev + 1, replayFrameCount - 1));
     }, 140);
     return () => clearInterval(timer);
   }, [replayPlaying, view, showLumenReplayWire, replayFrameCount]);
@@ -571,22 +569,25 @@ export default function DeviceStudio({
         : [],
     [view, activeLumenRoutes, lumenRank, showLumenRoute, showLumenTree],
   );
-  const lumenReplayMeshes = useMemo(
-    () =>
-      view === "anatomy" && activeLumenReplay && showLumenReplayWire
-        ? buildReplayWireMeshes(activeLumenReplay, safeReplayIndex, {
-            showWire: true,
-            showRoute: !activeLumenRoutes,
-          })
-        : [],
-    [
-      view,
-      activeLumenReplay,
-      showLumenReplayWire,
-      safeReplayIndex,
-      activeLumenRoutes,
-    ],
-  );
+  const lumenReplayMeshes = useMemo(() => {
+    if (view !== "anatomy" || !activeLumenReplay || !showLumenReplayWire) {
+      return [];
+    }
+    try {
+      return buildReplayWireMeshes(activeLumenReplay, safeReplayIndex, {
+        showWire: true,
+        showRoute: !activeLumenRoutes,
+      });
+    } catch {
+      return [];
+    }
+  }, [
+    view,
+    activeLumenReplay,
+    showLumenReplayWire,
+    safeReplayIndex,
+    activeLumenRoutes,
+  ]);
   const meshes = useMemo(() => {
     if (view === "anatomy" && !canAnatomy) return [];
     const rows: SceneMesh[] =

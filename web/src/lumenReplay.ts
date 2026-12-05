@@ -25,6 +25,15 @@ export const MAX_WIRE_NODES = 32;
 export const MAX_STALL_HOTSPOTS = 5;
 export const MIN_GUIDE_RADIUS_MM = 0.5;
 export const MAX_GUIDE_RADIUS_MM = 15.0;
+export const MAX_TARGET_SNAP_MM = 25.0;
+export const MAX_ENTRY_SNAP_MM = 15.0;
+
+export const PHYSICS_DISCLOSURE = [
+  "Simulates only the distal 30 mm of the guidewire driven kinematically at its proximal end; proximal shaft compliance and full-length torque attenuation are not modeled.",
+  "Quasi-static settling per step with isotropic Coulomb wall friction (0.03); realistic inertia, whip, pulsatile blood flow, and deformable vessel walls are not modeled.",
+  "Contact barrier engages 0.3 mm before wall contact; vessels narrower than about 1 mm can register wall load before geometric contact.",
+  "Wall forces are device-referenced model units scaled to published Glidewire flexural rigidity, not clinically validated vessel injury or perforation thresholds.",
+] as const;
 
 const WIRE_RADIUS_MM: Record<LumenResolvedWire, number> = {
   micro: 0.2,
@@ -488,7 +497,12 @@ function parseResult(raw: unknown): LumenNavReplayResult {
   }
   const target_ras = parseVec3(raw.target_ras, "target_ras");
   const snapped_target_ras = parseVec3(raw.snapped_target_ras, "snapped_target_ras");
-  if (!finite(raw.target_snap_distance_mm) || raw.target_snap_distance_mm < 0) {
+  if (
+    !finite(raw.target_snap_distance_mm) ||
+    raw.target_snap_distance_mm < 0 ||
+    raw.target_snap_distance_mm > MAX_TARGET_SNAP_MM + 1e-3 ||
+    Math.abs(raw.target_snap_distance_mm - dist3(target_ras, snapped_target_ras)) > 1e-3
+  ) {
     throw new Error("Invalid target_snap_distance_mm");
   }
   if (raw.entry_source !== "operator" && raw.entry_source !== "auto_caudal") {
@@ -557,6 +571,12 @@ function parseResult(raw: unknown): LumenNavReplayResult {
     throw new Error("Invalid route_length_mm");
   }
   const route_polyline_ras = parsePolyline(raw.route_polyline_ras, 128, "route_polyline_ras");
+  if (
+    dist3(route_polyline_ras[0], wire_start_ras) > 1e-2 ||
+    dist3(route_polyline_ras[route_polyline_ras.length - 1], snapped_target_ras) > 1e-2
+  ) {
+    throw new Error("route_polyline_ras endpoints disagree with wire_start_ras and snapped target");
+  }
   if (!Array.isArray(raw.frames) || raw.frames.length < 1 || raw.frames.length > MAX_STORED_FRAMES) {
     throw new Error("Invalid replay frames");
   }
@@ -578,8 +598,8 @@ function parseResult(raw: unknown): LumenNavReplayResult {
   const hotspots = parseHotspots(raw.hotspots, outcome, frameByStep);
   if (
     !Array.isArray(raw.physics_disclosure) ||
-    raw.physics_disclosure.length < 1 ||
-    !raw.physics_disclosure.every((line) => typeof line === "string" && line.length > 0)
+    raw.physics_disclosure.length !== PHYSICS_DISCLOSURE.length ||
+    !raw.physics_disclosure.every((line, i) => line === PHYSICS_DISCLOSURE[i])
   ) {
     throw new Error("Invalid physics_disclosure");
   }
@@ -693,6 +713,8 @@ export function parseLumenNavReplay(
   if (
     dist3(result.target_ras, parameters.target_ras) > 1e-3 ||
     result.entry_source !== expectedEntrySource ||
+    (parameters.entry_ras !== null &&
+      dist3(result.entry_ras, parameters.entry_ras) > MAX_ENTRY_SNAP_MM + 1e-3) ||
     result.guide_mode !== expectedGuideMode ||
     (parameters.guide_radius_mm !== null &&
       (result.guide_radius_mm === null ||
@@ -737,6 +759,17 @@ export function wallForceColor(
   return [255, Math.round(198 + (78 - 198) * t), Math.round(64 + (66 - 64) * t), 255];
 }
 
+function dedupRenderLine(points: Vec3[]): Vec3[] {
+  const out: Vec3[] = [];
+  for (const pt of points) {
+    if (!pt.every((c) => Number.isFinite(c) && Math.abs(c) <= 100000)) continue;
+    if (out.length === 0 || dist3(out[out.length - 1], pt) > 1e-5) {
+      out.push(pt);
+    }
+  }
+  return out;
+}
+
 /** Build NiiVue 3D STL tube meshes for the advancing guidewire at one replay frame. */
 export function buildReplayWireMeshes(
   result: LumenNavReplayResult,
@@ -745,18 +778,22 @@ export function buildReplayWireMeshes(
 ): SceneMesh[] {
   const { showWire = true, showRoute = false } = options;
   const meshes: SceneMesh[] = [];
-  if (showRoute && result.route_polyline_ras.length >= 2) {
-    meshes.push({
-      id: "lumen-replay-route",
-      buffer: binarySTL(lineTubes([result.route_polyline_ras], 0.14, 5)),
-      color: [120, 200, 255, 255],
-      opacity: 0.45,
-    });
+  if (showRoute) {
+    const routeLine = dedupRenderLine(result.route_polyline_ras);
+    if (routeLine.length >= 2) {
+      meshes.push({
+        id: "lumen-replay-route",
+        buffer: binarySTL(lineTubes([routeLine], 0.14, 5)),
+        color: [120, 200, 255, 255],
+        opacity: 0.45,
+      });
+    }
   }
   if (!showWire || result.frames.length === 0) return meshes;
   const safeIndex = Math.max(0, Math.min(result.frames.length - 1, Math.trunc(frameIndex)));
   const frame = result.frames[safeIndex];
-  if (frame.nodes_ras.length < 2) return meshes;
+  const wireLine = dedupRenderLine(frame.nodes_ras);
+  if (wireLine.length < 2) return meshes;
   const wireRadius = Math.max(0.28, result.device_radius_mm * 1.3);
   const color = wallForceColor(
     frame.wall_n,
@@ -765,12 +802,12 @@ export function buildReplayWireMeshes(
   );
   meshes.push({
     id: "lumen-replay-wire",
-    buffer: binarySTL(lineTubes([frame.nodes_ras], wireRadius, 6)),
+    buffer: binarySTL(lineTubes([wireLine], wireRadius, 6)),
     color,
     opacity: 0.98,
   });
-  const tipSeg = frame.nodes_ras.slice(-2);
-  if (tipSeg.length === 2 && dist3(tipSeg[0], tipSeg[1]) > 1e-6) {
+  const tipSeg = wireLine.slice(-2);
+  if (tipSeg.length === 2 && dist3(tipSeg[0], tipSeg[1]) > 1e-5) {
     meshes.push({
       id: "lumen-replay-tip",
       buffer: binarySTL(lineTubes([tipSeg], Math.max(0.45, result.device_radius_mm * 2.0), 6)),

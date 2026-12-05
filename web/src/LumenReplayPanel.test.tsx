@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import LumenReplayPanel from "./LumenReplayPanel";
-import { LUMEN_REPLAY_METHOD } from "./lumenReplay";
+import { LUMEN_REPLAY_METHOD, PHYSICS_DISCLOSURE } from "./lumenReplay";
 import { RevisionConflictError, WorkspaceRequestError } from "./api";
 
 const apiMock = vi.fn();
@@ -169,9 +169,7 @@ function currentEnvelope() {
             torque_lag_deg: 4.0,
           },
         ],
-        physics_disclosure: [
-          "Simulates only the distal 30 mm of the guidewire driven kinematically at its proximal end.",
-        ],
+        physics_disclosure: [...PHYSICS_DISCLOSURE],
       },
     },
   };
