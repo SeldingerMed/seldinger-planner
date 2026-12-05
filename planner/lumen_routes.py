@@ -465,8 +465,7 @@ def _segment_tangent(points: np.ndarray, *, from_end: bool) -> np.ndarray:
 
 
 def _guide_parking_for_segments(
-    tree,
-    segments: list[tuple[int, float, float]],
+    seg_mean_radii: list[float],
     seg_lengths: list[float],
     seg_pts_lps: list[np.ndarray],
     total_length_mm: float,
@@ -475,18 +474,18 @@ def _guide_parking_for_segments(
     """Compute guide catheter parking station along a candidate route.
 
     Follows ``lumen.envs.tree_nav.guide_start`` / ``auto_guide_start``: a guide
-    advances through full proximal route vessels whose mean lumen radius is at
-    least ``guide_radius_mm``, stopping before the lesion's final vessel segment.
+    advances sequentially through full proximal route segments whose mean lumen
+    radius over the traversed span is at least ``guide_radius_mm``, stopping at
+    the first narrower segment or before the lesion's final vessel segment.
     """
-    full_prefix_count = max(0, len(segments) - 1)
-    mean_radii = [float(np.mean(tree.edges[ei].lf.R)) for ei, _a, _b in segments]
+    full_prefix_count = max(0, len(seg_mean_radii) - 1)
 
     def farthest_for_radius(radius_mm: float) -> tuple[int, float]:
         park_seg_end = 0
         dist_mm = 0.0
         running = 0.0
         for idx in range(full_prefix_count):
-            if mean_radii[idx] < radius_mm:
+            if seg_mean_radii[idx] < radius_mm:
                 break
             running += seg_lengths[idx]
             park_seg_end = idx + 1
@@ -565,6 +564,7 @@ def _evaluate_route_segments(
     thetas = np.linspace(0.0, 2.0 * math.pi, _N_THETA_SAMPLES, endpoint=False)
     seg_pts_lps: list[np.ndarray] = []
     seg_lengths: list[float] = []
+    seg_mean_radii: list[float] = []
     all_pts: list[np.ndarray] = []
     station_min_diam: list[float] = []
     station_med_diam: list[float] = []
@@ -582,6 +582,7 @@ def _evaluate_route_segments(
 
         # Sample branch-blended cross-section radii around circumference.
         radii = tree.blended_R_grid(ei, s_grid, thetas)
+        seg_mean_radii.append(float(np.mean(radii)))
         d_min = 2.0 * np.min(radii, axis=1)
         d_med = 2.0 * np.median(radii, axis=1)
 
@@ -600,8 +601,12 @@ def _evaluate_route_segments(
 
     min_diams = np.asarray(station_min_diam, dtype=float)
     med_diams = np.asarray(station_med_diam, dtype=float)
+    if not np.isfinite(min_diams).all() or not np.isfinite(med_diams).all():
+        return None
     narrow_idx = int(np.argmin(min_diams))
     min_diam_mm = float(min_diams[narrow_idx])
+    if min_diam_mm <= 1e-6:
+        return None
     median_diam_mm = max(min_diam_mm, float(np.median(med_diams)))
     narrowest_ras = [round(v, 4) for v in lps_to_ras(station_pts[narrow_idx].tolist())]
 
@@ -634,8 +639,7 @@ def _evaluate_route_segments(
         worst_j_ras_out = None
 
     guide_parking = _guide_parking_for_segments(
-        tree,
-        segments,
+        seg_mean_radii,
         seg_lengths,
         seg_pts_lps,
         length_mm,

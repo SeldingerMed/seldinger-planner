@@ -275,17 +275,11 @@ def test_corrupt_cache_file_falls_back_to_reextraction(tmp_path):
 
 
 def test_guide_parking_stops_at_first_narrow_intermediate_segment():
-    from types import SimpleNamespace
-
     from planner.lumen_routes import _guide_parking_for_segments
 
-    def fake_edge(radius):
-        return SimpleNamespace(lf=SimpleNamespace(R=np.full((4, 8), radius, dtype=float)))
-
-    # Prefix radii [3.5, 1.0, 3.5] followed by target segment [1.5]:
+    # Prefix traversed-span mean radii [3.5, 1.0, 3.5] followed by target segment [1.5]:
     # a 2.5 mm guide must stop after segment 0, never crossing the 1.0 mm stenosis.
-    tree = SimpleNamespace(edges=[fake_edge(3.5), fake_edge(1.0), fake_edge(3.5), fake_edge(1.5)])
-    segments = [(0, 0.0, 10.0), (1, 0.0, 8.0), (2, 0.0, 12.0), (3, 0.0, 15.0)]
+    seg_mean_radii = [3.5, 1.0, 3.5, 1.5]
     seg_lengths = [10.0, 8.0, 12.0, 15.0]
     seg_pts_lps = [
         np.array([[0.0, 0.0, 0.0], [0.0, 0.0, 10.0]]),
@@ -294,8 +288,64 @@ def test_guide_parking_stops_at_first_narrow_intermediate_segment():
         np.array([[0.0, 0.0, 30.0], [0.0, 0.0, 45.0]]),
     ]
     parking = _guide_parking_for_segments(
-        tree, segments, seg_lengths, seg_pts_lps, 45.0, guide_radius_mm=2.5
+        seg_mean_radii, seg_lengths, seg_pts_lps, 45.0, guide_radius_mm=2.5
     )
     assert parking["distance_from_entry_mm"] == 10.0
     assert parking["distal_micro_travel_mm"] == 35.0
     assert parking["park_ras"] == [0.0, 0.0, 10.0]
+
+
+def test_evaluate_route_skips_degenerate_zero_diameter_and_uses_partial_span_radius():
+    from types import SimpleNamespace
+
+    from lumen.core.frame import CenterlineFrame
+
+    from planner.lumen_routes import _evaluate_route_segments
+
+    pts0 = np.array([[0.0, 0.0, 0.0], [0.0, 0.0, 20.0]], dtype=float)
+    pts1 = np.array([[0.0, 0.0, 20.0], [0.0, 0.0, 40.0]], dtype=float)
+    e0 = SimpleNamespace(id="e0", frame=CenterlineFrame(pts0))
+    e1 = SimpleNamespace(id="e1", frame=CenterlineFrame(pts1))
+
+    # Degenerate zero radius must drop candidate rather than emit min_diam == 0.
+    zero_tree = SimpleNamespace(
+        edges=[e0],
+        _degree={"n0": 1, "n1": 1},
+        blended_R_grid=lambda ei, s, th: np.zeros((len(s), len(th)), dtype=float),
+    )
+    assert (
+        _evaluate_route_segments(
+            zero_tree,
+            entry_node_id="n0",
+            entry_source="operator",
+            segments=[(0, 0.0, 20.0)],
+            shared_nodes=[],
+            guide_radius_mm=None,
+        )
+        is None
+    )
+
+    # Edge 0 is wide (5.0 mm) on s in [0, 10] but narrow (1.2 mm) on traversed s in [10, 20].
+    # Guide parking (radius 2.5 mm) must use only the traversed span [10, 20] and NOT advance.
+    def graded_r(ei, s, th):
+        if ei == 0:
+            r = np.where(np.asarray(s) < 10.0, 5.0, 1.2)
+            return np.broadcast_to(r[:, None], (len(s), len(th))).copy()
+        return np.full((len(s), len(th)), 1.5, dtype=float)
+
+    partial_tree = SimpleNamespace(
+        edges=[e0, e1],
+        _degree={"n0": 1, "n1": 2, "n2": 1},
+        blended_R_grid=graded_r,
+    )
+    evaluated = _evaluate_route_segments(
+        partial_tree,
+        entry_node_id="n0",
+        entry_source="operator",
+        segments=[(0, 10.0, 20.0), (1, 0.0, 20.0)],
+        shared_nodes=["n1"],
+        guide_radius_mm=2.5,
+    )
+    assert evaluated is not None
+    assert evaluated["guide_parking"]["distance_from_entry_mm"] == 0.0
+    assert evaluated["guide_parking"]["distal_micro_travel_mm"] == evaluated["length_mm"]
