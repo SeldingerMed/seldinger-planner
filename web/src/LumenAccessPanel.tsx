@@ -78,6 +78,7 @@ export default function LumenAccessPanel({
   const [maxRoutes, setMaxRoutes] = useState(3);
   const [localBusy, setLocalBusy] = useState(false);
   const [error, setError] = useState("");
+  const userEdited = useRef(false);
 
   const busyCount = useRef(0);
   const begin = () => {
@@ -104,7 +105,7 @@ export default function LumenAccessPanel({
       if (live.current !== owned) return;
       const parsed = parseLumenAccessRoutes(raw, identity);
       setEnvelope({ key: owned, data: parsed });
-      if (parsed.current.status === "current") {
+      if (parsed.current.status === "current" && !userEdited.current) {
         setTargetRas([...parsed.current.parameters.target_ras] as Vec3);
         setEntryRas(
           parsed.current.parameters.entry_ras
@@ -126,6 +127,10 @@ export default function LumenAccessPanel({
           setError(
             "Saved Lumen access routes could not be verified. Recompute or reload the case.",
           );
+        } else if (failure instanceof RevisionConflictError) {
+          setError(
+            "Lumen access-route evidence changed while reading. Reload the case and recompute if needed.",
+          );
         } else {
           setError("Saved Lumen access routes could not be loaded.");
         }
@@ -137,6 +142,7 @@ export default function LumenAccessPanel({
 
   useEffect(() => {
     live.current = key;
+    userEdited.current = false;
     setEnvelope(null);
     setError("");
     setSelectedRank(1);
@@ -280,7 +286,11 @@ export default function LumenAccessPanel({
         <button
           type="button"
           disabled={controlsDisabled || !cursor}
-          onClick={() => cursor && setTargetRas([...cursor] as Vec3)}
+          onClick={() => {
+            if (!cursor) return;
+            userEdited.current = true;
+            setTargetRas([...cursor] as Vec3);
+          }}
         >
           Set target from crosshair
         </button>
@@ -288,7 +298,10 @@ export default function LumenAccessPanel({
           <button
             type="button"
             disabled={controlsDisabled}
-            onClick={() => setTargetRas(worksheetTarget)}
+            onClick={() => {
+              userEdited.current = true;
+              setTargetRas(worksheetTarget);
+            }}
           >
             Use worksheet target
           </button>
@@ -299,7 +312,11 @@ export default function LumenAccessPanel({
         <button
           type="button"
           disabled={controlsDisabled || !cursor}
-          onClick={() => cursor && setEntryRas([...cursor] as Vec3)}
+          onClick={() => {
+            if (!cursor) return;
+            userEdited.current = true;
+            setEntryRas([...cursor] as Vec3);
+          }}
         >
           Set entry from crosshair
         </button>
@@ -307,7 +324,10 @@ export default function LumenAccessPanel({
           <button
             type="button"
             disabled={controlsDisabled}
-            onClick={() => setEntryRas(null)}
+            onClick={() => {
+              userEdited.current = true;
+              setEntryRas(null);
+            }}
           >
             Use auto caudal entry
           </button>
@@ -324,7 +344,10 @@ export default function LumenAccessPanel({
             placeholder="auto (2.5 / 5.0)"
             disabled={controlsDisabled}
             value={guideRadiusText}
-            onChange={(e) => setGuideRadiusText(e.target.value)}
+            onChange={(e) => {
+              userEdited.current = true;
+              setGuideRadiusText(e.target.value);
+            }}
           />
         </label>
         <label>
@@ -333,7 +356,10 @@ export default function LumenAccessPanel({
             aria-label="Candidate routes"
             disabled={controlsDisabled}
             value={maxRoutes}
-            onChange={(e) => setMaxRoutes(Number(e.target.value))}
+            onChange={(e) => {
+              userEdited.current = true;
+              setMaxRoutes(Number(e.target.value));
+            }}
           >
             {Array.from({ length: MAX_CANDIDATE_ROUTES }, (_, i) => i + 1).map(
               (count) => (
@@ -433,19 +459,26 @@ export default function LumenAccessPanel({
               <>
                 <button
                   type="button"
-                  onClick={() => onFocus([...selectedRoute.narrowest_point_ras] as Vec3)}
+                  disabled={controlsDisabled}
+                  onClick={() =>
+                    onFocus([...selectedRoute.narrowest_point_ras] as Vec3)
+                  }
                 >
                   Focus narrowest pinch
                 </button>
                 <button
                   type="button"
-                  onClick={() => onFocus([...selectedRoute.guide_parking.park_ras] as Vec3)}
+                  disabled={controlsDisabled}
+                  onClick={() =>
+                    onFocus([...selectedRoute.guide_parking.park_ras] as Vec3)
+                  }
                 >
                   Focus guide park
                 </button>
                 {selectedRoute.worst_junction_ras && (
                   <button
                     type="button"
+                    disabled={controlsDisabled}
                     onClick={() =>
                       onFocus([...selectedRoute.worst_junction_ras!] as Vec3)
                     }
@@ -456,8 +489,11 @@ export default function LumenAccessPanel({
                 {selectedRoute.tightest_bend_point_ras && (
                   <button
                     type="button"
+                    disabled={controlsDisabled}
                     onClick={() =>
-                      onFocus([...selectedRoute.tightest_bend_point_ras!] as Vec3)
+                      onFocus([
+                        ...selectedRoute.tightest_bend_point_ras!,
+                      ] as Vec3)
                     }
                   >
                     Focus tightest bend
@@ -469,6 +505,7 @@ export default function LumenAccessPanel({
               <button
                 type="button"
                 className="primary"
+                disabled={controlsDisabled}
                 onClick={() => onSendToCArm(buildCArmHandoff(selectedRoute, key))}
               >
                 Send to C-arm Studio
