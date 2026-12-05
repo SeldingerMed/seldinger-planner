@@ -30,6 +30,11 @@ import {
 } from "./scenarios";
 import "./devices.css";
 import { sha256Hex } from "../browserCrypto";
+import {
+  buildLumenRouteMeshes,
+  parseLumenAccessRoutes,
+  type LumenAccessRoutesResult,
+} from "../lumenRoutes";
 
 type Props = {
   file: File | null;
@@ -173,7 +178,14 @@ export default function DeviceStudio({
   const [anatomy, setAnatomy] = useState<PlanningAnatomy | null>(null),
     [anatomyMeshes, setAnatomyMeshes] = useState<SceneMesh[]>([]),
     [showVessel, setShowVessel] = useState(true),
-    [showSac, setShowSac] = useState(true);
+    [showSac, setShowSac] = useState(true),
+    [lumenRoutes, setLumenRoutes] = useState<{
+      key: string;
+      result: LumenAccessRoutesResult;
+    } | null>(null),
+    [showLumenRoute, setShowLumenRoute] = useState(true),
+    [showLumenTree, setShowLumenTree] = useState(false),
+    [lumenRank, setLumenRank] = useState(1);
   const [location, setLocation] = useState<Triple | null>(null),
     [focus, setFocus] = useState<Triple | null>(null),
     [error, setError] = useState(""),
@@ -425,6 +437,54 @@ export default function DeviceStudio({
       anatomy.center,
     );
   }, [view, device, selectedModel, anatomy, canAnatomy]);
+  useEffect(() => {
+    setLumenRoutes(null);
+    setLumenRank(1);
+    if (
+      view !== "anatomy" ||
+      !canAnatomy ||
+      !caseState ||
+      !sourceRevision
+    )
+      return;
+    let active = true;
+    const expected = {
+      case_id: caseState.case_id,
+      image_sha256: caseState.image_sha256,
+      artifact_version: caseState.artifact_version,
+      reference_revision: sourceRevision,
+    };
+    (async () => {
+      try {
+        const raw = await api<unknown>(
+          `/cases/${encodeURIComponent(caseState.case_id)}/lumen/access-routes`,
+        );
+        if (!active) return;
+        const parsed = parseLumenAccessRoutes(raw, expected);
+        if (parsed.current.status === "current") {
+          setLumenRoutes({ key: identity, result: parsed.current.result });
+          setLumenRank(1);
+        }
+      } catch {
+        /* Absent or unavailable Lumen routes never block Device Studio. */
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [view, canAnatomy, identity, caseState, sourceRevision]);
+  const activeLumenRoutes =
+    lumenRoutes?.key === identity ? lumenRoutes.result : null;
+  const lumenMeshes = useMemo(
+    () =>
+      view === "anatomy" && activeLumenRoutes
+        ? buildLumenRouteMeshes(activeLumenRoutes, lumenRank, {
+            showRoute: showLumenRoute,
+            showTree: showLumenTree,
+          })
+        : [],
+    [view, activeLumenRoutes, lumenRank, showLumenRoute, showLumenTree],
+  );
   const meshes = useMemo(() => {
     if (view === "anatomy" && !canAnatomy) return [];
     const rows: SceneMesh[] =
@@ -433,6 +493,9 @@ export default function DeviceStudio({
             m.id === "vessel" ? showVessel : showSac,
           )
         : [];
+    if (lumenMeshes.length > 0) {
+      rows.push(...lumenMeshes);
+    }
     if (selectedModel.value) {
       const g = selectedModel.value;
       rows.push({
@@ -479,6 +542,7 @@ export default function DeviceStudio({
     anatomyMeshes,
     showVessel,
     showSac,
+    lumenMeshes,
     selectedModel,
     device,
     compare,
@@ -710,6 +774,42 @@ export default function DeviceStudio({
               />
               Sac surface
             </label>
+            {view === "anatomy" && activeLumenRoutes && (
+              <>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={showLumenRoute}
+                    onChange={(e) => setShowLumenRoute(e.target.checked)}
+                  />
+                  Lumen access route
+                </label>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={showLumenTree}
+                    onChange={(e) => setShowLumenTree(e.target.checked)}
+                  />
+                  Lumen vessel tree
+                </label>
+                {activeLumenRoutes.routes.length > 1 && (
+                  <label>
+                    Route rank
+                    <select
+                      aria-label="Lumen route rank"
+                      value={lumenRank}
+                      onChange={(e) => setLumenRank(Number(e.target.value))}
+                    >
+                      {activeLumenRoutes.routes.map((route) => (
+                        <option key={route.rank} value={route.rank}>
+                          #{route.rank} ({route.length_mm.toFixed(0)} mm)
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+              </>
+            )}
           </div>
           <section className="ds-comparison">
             <h2>

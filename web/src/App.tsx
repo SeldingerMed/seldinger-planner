@@ -13,6 +13,8 @@ import MorphometryInputs from "./MorphometryInputs";
 import TerritoryStudio from "./TerritoryStudio";
 import ReformatStudio from "./ReformatStudio";
 import CArmStudio from "./CArmStudio";
+import LumenAccessPanel from "./LumenAccessPanel";
+import type { LumenRouteHandoff } from "./lumenRoutes";
 import ProjectionOverlayStudio from "./ProjectionOverlayStudio";
 import AbdominalOverlayPanel from "./AbdominalOverlayPanel";
 import CoronaryCorrespondencePanel from "./CoronaryCorrespondencePanel";
@@ -69,6 +71,12 @@ export default function App() {
     owner: symbol | null;
     busy: boolean;
   }>({ owner: null, busy: false });
+  const [lumenActivity, setLumenActivity] = useState<{
+    owner: symbol | null;
+    busy: boolean;
+  }>({ owner: null, busy: false });
+  const [lumenCArmHandoff, setLumenCArmHandoff] =
+    useState<LumenRouteHandoff | null>(null);
   const [file, setFile] = useState<File | null>(null);
   const [nativeVolume, setNativeVolume] = useState<NativeVolume | null>(null);
   const [digest, setDigest] = useState("");
@@ -116,7 +124,8 @@ export default function App() {
     territoryBusy ||
     reformatActivity.busy ||
     carmActivity.busy ||
-    overlayActivity.busy;
+    overlayActivity.busy ||
+    lumenActivity.busy;
   const [error, setError] = useState("");
   const [conflict, setConflict] = useState(false);
   const workflowLocked = busy || draftDirty || conflict;
@@ -235,12 +244,30 @@ export default function App() {
     nativeSource?.reference_revision,
     reloadEpoch,
   ]);
+  const lumenBusyChanged = useMemo(() => {
+    const owner = Symbol("lumen-request-owner");
+    return (busy: boolean) =>
+      setLumenActivity((prior) =>
+        busy
+          ? { owner, busy: true }
+          : prior.owner === owner
+            ? { owner, busy: false }
+            : prior,
+      );
+  }, [
+    caseState?.case_id,
+    caseState?.image_sha256,
+    caseState?.artifact_version,
+    nativeSource?.reference_revision,
+    reloadEpoch,
+  ]);
   function failVolume(message: string) {
     setNativeVolume(null);
     setTerritoryDirty(false);
     setReformatDirty(false);
     setCarmDirty(false);
     setOverlayDirty(false);
+    setLumenCArmHandoff(null);
     setSegmentation(null);
     setReference(null);
     setRequestedReference(null);
@@ -283,6 +310,7 @@ export default function App() {
     setReformatDirty(false);
     setCarmDirty(false);
     setOverlayDirty(false);
+    setLumenCArmHandoff(null);
     setNativeVolume(null);
     setSegmentation(null);
     setA(null);
@@ -1000,6 +1028,9 @@ export default function App() {
             {nativeSource && (
               <a href="#native-reformats">Reformats and fusion</a>
             )}
+            {nativeSource && (
+              <a href="#lumen-access-routes">Access routes</a>
+            )}
             {nativeSource && <a href="#carm-views">C-arm views</a>}
             {nativeSource && <a href="#angio-overlay">Angiogram overlay</a>}
             <a href="#manual-evidence">Evidence</a>
@@ -1032,6 +1063,28 @@ export default function App() {
             />
           )}
           {caseState && nativeSource && (
+            <LumenAccessPanel
+              caseState={caseState}
+              binding={nativeSource}
+              cursor={location}
+              disabled={
+                busy ||
+                conflict ||
+                geometryInputsDirty ||
+                deviceDirty ||
+                territoryDirty ||
+                reformatDirty ||
+                carmDirty ||
+                overlayDirty ||
+                planDirty ||
+                notes !== caseState.notes
+              }
+              onFocus={setFocus}
+              onSendToCArm={setLumenCArmHandoff}
+              onBusy={lumenBusyChanged}
+            />
+          )}
+          {caseState && nativeSource && (
             <CArmStudio
               caseState={caseState}
               binding={nativeSource}
@@ -1055,6 +1108,8 @@ export default function App() {
               }
               onDirtyChange={setCarmDirty}
               onBusy={carmBusyChanged}
+              lumenHandoff={lumenCArmHandoff}
+              onConsumeLumenHandoff={() => setLumenCArmHandoff(null)}
             />
           )}
           {caseState && nativeSource && (

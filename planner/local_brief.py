@@ -507,12 +507,16 @@ def register_local_brief(
         projection = freeze(read_projection(case_id)) if read_projection is not None else None
         lumen = None
         if read_lumen is not None:
-            try:
-                lumen = freeze(read_lumen(case_id))
-            except HTTPException as exc:
-                if exc.status_code != 503:
-                    raise
-                lumen = None
+            for attempt in (0, 1):
+                try:
+                    lumen = freeze(read_lumen(case_id))
+                    break
+                except HTTPException as exc:
+                    if exc.status_code == 503:
+                        lumen = None
+                        break
+                    if exc.status_code != 409 or attempt:
+                        raise
         # Both or neither: a presence report means nothing without its registration.
         registration = presence = None
         if read_registration is not None and read_presence is not None:
