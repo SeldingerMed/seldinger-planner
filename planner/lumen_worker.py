@@ -18,7 +18,12 @@ LUMEN_PYTHON = ROOT / ".runtime/lumen-runtime/bin/python"
 DEADLINE_SECONDS = 120
 
 
-def _load_vessel_mask(job, *, blob_dir: Path):
+def _load_vessel_mask(
+    job,
+    *,
+    blob_dir: Path,
+    expected_algorithm_version: str = LUMEN_ALGORITHM_VERSION,
+):
     from typing import Any, cast
 
     import numpy as np
@@ -29,7 +34,7 @@ def _load_vessel_mask(job, *, blob_dir: Path):
 
     deps = job["dependencies"]
     if (
-        deps.get("algorithm_version") != LUMEN_ALGORITHM_VERSION
+        deps.get("algorithm_version") != expected_algorithm_version
         or any(deps.get(k) != job.get(k) for k in ("case_id", "image_sha256", "artifact_version"))
         or deps.get("source_revision") != job.get("reference_revision")
     ):

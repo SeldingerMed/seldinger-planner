@@ -1,0 +1,9 @@
+# Isolated Lumen Newton/Warp physics solver runtime for Phase 2 navigation replay (Apache-2.0).
+numpy==2.4.6
+scipy==1.17.1
+nibabel==5.4.2
+scikit-image==0.26.0
+pytest==9.2.0
+warp-lang==1.16.0
+newton @ https://github.com/newton-physics/newton/archive/6dfe7303d9ca50f7505cac31bee9885c813d89d7.tar.gz
+seldinger-lumen @ https://github.com/SeldingerMed/seldinger-lumen/archive/199ed5a7feb9a3ac77fd889f892e0815bbb1e6d5.tar.gz
