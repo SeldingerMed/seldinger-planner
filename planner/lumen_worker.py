@@ -109,7 +109,36 @@ def compute_lumen_job(job, *, blob_dir):
     return result
 
 
-def _capture_worker(payload: bytes, env: dict[str, str]):
+def _worker_env(extra_env: dict[str, str] | None = None) -> dict[str, str]:
+    import os
+
+    env = {
+        key: os.environ[key]
+        for key in ("PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TMP", "TEMP")
+        if key in os.environ
+    }
+    env["PYTHONPATH"] = str(ROOT)
+    for key in (
+        "OMP_NUM_THREADS",
+        "OPENBLAS_NUM_THREADS",
+        "MKL_NUM_THREADS",
+        "VECLIB_MAXIMUM_THREADS",
+    ):
+        env[key] = "1"
+    if extra_env:
+        env.update(extra_env)
+    return env
+
+
+def _capture_worker_process(
+    cmd: list[str],
+    payload: bytes,
+    env: dict[str, str],
+    *,
+    deadline_seconds: int,
+    max_output_bytes: int,
+    worker_label: str,
+):
     """POSIX bounded pipes: service input and both output streams concurrently."""
     import os
     import selectors
@@ -117,11 +146,11 @@ def _capture_worker(payload: bytes, env: dict[str, str]):
     import subprocess
     import time
 
-    deadline = time.monotonic() + DEADLINE_SECONDS
+    deadline = time.monotonic() + deadline_seconds
     selector = selectors.DefaultSelector()
     try:
         process = subprocess.Popen(
-            [str(LUMEN_PYTHON), "-m", "planner.lumen_worker"],
+            cmd,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -155,7 +184,7 @@ def _capture_worker(payload: bytes, env: dict[str, str]):
         while selector.get_map():
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                raise RuntimeError("Lumen worker exceeded its deadline")
+                raise RuntimeError(f"{worker_label} exceeded its deadline")
             for key, _events in selector.select(remaining):
                 name, stream = key.data
                 if name == "stdin":
@@ -172,7 +201,7 @@ def _capture_worker(payload: bytes, env: dict[str, str]):
                     try:
                         chunk = os.read(
                             stream.fileno(),
-                            min(8192, MAX_LUMEN_OUTPUT_BYTES + 1 - counts[name]),
+                            min(8192, max_output_bytes + 1 - counts[name]),
                         )
                     except BlockingIOError:
                         continue
@@ -180,13 +209,13 @@ def _capture_worker(payload: bytes, env: dict[str, str]):
                         close_stream(stream)
                         continue
                     counts[name] += len(chunk)
-                    if counts[name] > MAX_LUMEN_OUTPUT_BYTES:
-                        raise RuntimeError("Lumen worker exceeded its output bound")
+                    if counts[name] > max_output_bytes:
+                        raise RuntimeError(f"{worker_label} exceeded its output bound")
                     if name == "stdout":
                         stdout.extend(chunk)
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            raise RuntimeError("Lumen worker exceeded its deadline")
+            raise RuntimeError(f"{worker_label} exceeded its deadline")
         code = process.wait(timeout=remaining)
         completed = True
         return code, bytes(stdout)
@@ -207,42 +236,62 @@ def _capture_worker(payload: bytes, env: dict[str, str]):
                 stream.close()
 
 
-def run_local_lumen(job, *, blob_dir):
-    import os
+def _run_bounded_worker(
+    *,
+    python_path: Path,
+    module_name: str,
+    job,
+    blob_dir,
+    max_input_bytes: int,
+    max_output_bytes: int,
+    deadline_seconds: int,
+    runtime_label: str,
+    worker_label: str,
+    extra_env: dict[str, str] | None = None,
+):
     import subprocess
 
-    if not LUMEN_PYTHON.is_file():
-        raise RuntimeError("Isolated Lumen runtime is not installed")
+    if not python_path.is_file():
+        raise RuntimeError(f"{runtime_label} is not installed")
     payload = encoded({"job": job, "blob_dir": str(Path(blob_dir).absolute())})
-    if len(payload.encode()) > MAX_LUMEN_INPUT_BYTES:
-        raise ValueError("Lumen job exceeds its input bound")
-    env = {
-        key: os.environ[key]
-        for key in ("PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TMP", "TEMP")
-        if key in os.environ
-    }
-    env["PYTHONPATH"] = str(ROOT)
-    for key in (
-        "OMP_NUM_THREADS",
-        "OPENBLAS_NUM_THREADS",
-        "MKL_NUM_THREADS",
-        "VECLIB_MAXIMUM_THREADS",
-    ):
-        env[key] = "1"
+    if len(payload.encode()) > max_input_bytes:
+        raise ValueError(f"{worker_label} job exceeds its input bound")
+    env = _worker_env(extra_env)
     try:
-        returncode, stdout = _capture_worker(payload.encode(), env)
+        returncode, stdout = _capture_worker_process(
+            [str(python_path), "-m", module_name],
+            payload.encode(),
+            env,
+            deadline_seconds=deadline_seconds,
+            max_output_bytes=max_output_bytes,
+            worker_label=worker_label,
+        )
     except (OSError, subprocess.TimeoutExpired):
-        raise RuntimeError("Lumen worker failed or exceeded its deadline") from None
+        raise RuntimeError(f"{worker_label} failed or exceeded its deadline") from None
     if returncode != 0:
-        raise RuntimeError("Lumen worker failed")
+        raise RuntimeError(f"{worker_label} failed")
     try:
         result = json.loads(stdout)
         if not isinstance(result, dict):
-            raise TypeError("Invalid Lumen response")
+            raise TypeError(f"Invalid {worker_label} response")
         encoded(result)
     except (ValueError, TypeError):
-        raise RuntimeError("Lumen worker returned invalid evidence") from None
+        raise RuntimeError(f"{worker_label} returned invalid evidence") from None
     return result
+
+
+def run_local_lumen(job, *, blob_dir):
+    return _run_bounded_worker(
+        python_path=LUMEN_PYTHON,
+        module_name="planner.lumen_worker",
+        job=job,
+        blob_dir=blob_dir,
+        max_input_bytes=MAX_LUMEN_INPUT_BYTES,
+        max_output_bytes=MAX_LUMEN_OUTPUT_BYTES,
+        deadline_seconds=DEADLINE_SECONDS,
+        runtime_label="Isolated Lumen runtime",
+        worker_label="Lumen worker",
+    )
 
 
 def main():

@@ -37,6 +37,8 @@ MAX_STORED_FRAMES = 120
 MIN_WIRE_NODES = 4
 MAX_WIRE_NODES = 32
 MAX_STALL_HOTSPOTS = 5
+MAX_TARGET_SNAP_MM = 25.0
+MAX_ENTRY_SNAP_MM = 15.0
 MAX_REPLAY_INPUT_BYTES = 16384
 MAX_REPLAY_OUTPUT_BYTES = 524288
 
@@ -267,6 +269,7 @@ def validate_nav_replay_result(value, job):
         "method",
         "lumen_commit",
         "newton_commit",
+        "warp_version",
         "clinical_validation",
         "device_calibrated",
         "operator_confirmation_required",
@@ -302,6 +305,7 @@ def validate_nav_replay_result(value, job):
         value["method"] != LUMEN_REPLAY_METHOD
         or value["lumen_commit"] != LUMEN_SOURCE_COMMIT
         or value["newton_commit"] != NEWTON_SOURCE_COMMIT
+        or value["warp_version"] != WARP_VERSION
         or value["clinical_validation"] is not False
         or value["device_calibrated"] is not False
         or value["operator_confirmation_required"] is not True
@@ -329,13 +333,21 @@ def validate_nav_replay_result(value, job):
         raise ValueError("Replay target_ras does not match requested target_ras")
     snapped_target = _point3(value["snapped_target_ras"], "snapped_target_ras")
     snap_distance = _finite_number(value["target_snap_distance_mm"], "target_snap_distance_mm")
-    if snap_distance < 0 or abs(snap_distance - math.dist(target_pt, snapped_target)) > 1e-3:
+    if (
+        snap_distance < 0
+        or snap_distance > MAX_TARGET_SNAP_MM + 1e-3
+        or abs(snap_distance - math.dist(target_pt, snapped_target)) > 1e-3
+    ):
         raise ValueError("target_snap_distance_mm disagrees with target and snapped target")
 
     expected_entry_source = "operator" if params.get("entry_ras") is not None else "auto_caudal"
     if value["entry_source"] != expected_entry_source:
         raise ValueError("Replay entry_source disagrees with request parameters")
-    _point3(value["entry_ras"], "entry_ras")
+    entry_pt = _point3(value["entry_ras"], "entry_ras")
+    if params.get("entry_ras") is not None:
+        req_entry = _point3(params["entry_ras"], "requested entry_ras")
+        if math.dist(entry_pt, req_entry) > MAX_ENTRY_SNAP_MM + 1e-3:
+            raise ValueError("Replay entry_ras exceeds snap tolerance from requested entry_ras")
     wire_start = _point3(value["wire_start_ras"], "wire_start_ras")
 
     req_guide = params.get("guide_radius_mm")

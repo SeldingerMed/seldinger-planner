@@ -188,4 +188,19 @@ def test_run_nav_replay_executes_cpu_rollout_and_reuses_cache(tmp_path):
     validate_nav_replay_result(second, job2)
     assert second["tree_cache_hit"] is True
     assert second["entry_source"] == "auto_caudal"
+    assert second["guide_mode"] == "auto"
+    assert second["guide_radius_mm"] == 2.5
     assert second["snapped_target_ras"][0] < -6.0
+
+
+def test_run_nav_replay_rejects_nan_and_malformed_anchors():
+    vessel, affine = _synthetic_branching_vessel()
+    with pytest.raises(ValueError, match="target_ras"):
+        run_nav_replay(vessel, affine, target_ras=[float("nan"), 0.0, 40.0])
+    with pytest.raises(ValueError, match="entry_ras"):
+        run_nav_replay(
+            vessel,
+            affine,
+            target_ras=[11.5, 0.0, 50.0],
+            entry_ras=[0.0, float("inf"), 5.0],
+        )

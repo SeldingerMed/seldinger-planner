@@ -25,6 +25,7 @@ from planner.lumen_contract import (
     MAX_GUIDE_RADIUS_MM,
     MAX_ROUTE_POINTS,
     MIN_GUIDE_RADIUS_MM,
+    _point3,
     lps_to_ras,
     ras_to_lps,
 )
@@ -250,18 +251,28 @@ def _split_asset_at_sites(asset, site_specs: list[tuple[str, int, float]]):
 
 
 def _resolve_auto_guide_radius_mm(
-    tree, route: list[int], start_node: str, target_node: str
+    tree,
+    route: list[int],
+    start_node: str,
+    target_node: str,
+    actual_start_node: str,
 ) -> float | None:
-    """Mirror ``lumen.envs.tree_nav.auto_guide_start`` to report which guide size parked."""
+    """Identify which ``GUIDE_AUTO_MM`` size produced ``TreeNavEnv``'s parked start node."""
     from lumen.core.frame import CenterlineFrame
     from lumen.envs.tree_nav import (
         GUIDE_AUTO_MM,
         MIN_WIRE_NODES,
         _route_polyline,
         _wire_fit,
+        auto_guide_start,
         guide_start,
     )
 
+    upstream_start = auto_guide_start(tree, route, start_node)
+    if upstream_start != actual_start_node:
+        raise RuntimeError("Auto guide start node disagreed with TreeNavEnv start_node")
+    if actual_start_node == start_node:
+        return None
     for radius in GUIDE_AUTO_MM:
         upto = len(route)
         while upto and float(np.mean(tree.edges[route[upto - 1]].lf.R)) >= radius:
@@ -275,8 +286,10 @@ def _resolve_auto_guide_radius_mm(
         if not rest:
             continue
         if _wire_fit(CenterlineFrame(_route_polyline(tree, rest, parked)).length) >= MIN_WIRE_NODES:
-            return None if parked == start_node else float(radius)
-    return None
+            if parked == actual_start_node:
+                return float(radius)
+            break
+    raise RuntimeError("Could not reconcile TreeNavEnv auto guide start with GUIDE_AUTO_MM")
 
 
 def _tightest_bend_vertex(nodes_lps: np.ndarray) -> tuple[float | None, np.ndarray | None]:
@@ -420,9 +433,15 @@ def run_nav_replay(
             raise ValueError("guide_radius_mm is out of range")
         guide_radius_mm = float(guide_radius_mm)
 
-    target_ras_pt = [round(v, 4) for v in lps_to_ras(ras_to_lps(target_ras))]
-    target_lps = np.asarray(ras_to_lps(target_ras), dtype=float)
-    entry_lps = np.asarray(ras_to_lps(entry_ras), dtype=float) if entry_ras is not None else None
+    validated_target = _point3(target_ras, "target_ras")
+    validated_entry = _point3(entry_ras, "entry_ras") if entry_ras is not None else None
+    target_ras_pt = [round(v, 4) for v in validated_target]
+    target_lps = np.asarray(ras_to_lps(validated_target), dtype=float)
+    entry_lps = (
+        np.asarray(ras_to_lps(validated_entry), dtype=float)
+        if validated_entry is not None
+        else None
+    )
 
     asset, wall_error_mm, cache_hit = extract_vascular_asset(
         vessel_mask,
@@ -468,6 +487,9 @@ def run_nav_replay(
         start_node_id = resolved_nodes["entry"]
         if start_node_id == target_node_id:
             raise ValueError("Entry and target points snap to the same vessel node")
+        entry_snap_dist = float(np.linalg.norm(entry_lps - split_tree._node_pos[start_node_id]))
+        if not math.isfinite(entry_snap_dist) or entry_snap_dist > MAX_ENTRY_SNAP_MM:
+            raise ValueError("Entry point is too far from the extracted vascular tree")
         base_route = split_tree.route(target_node_id, start_node_id)
         base_len = split_tree.route_length(base_route)
         if _wire_fit(base_len) < MIN_WIRE_NODES:
@@ -498,16 +520,8 @@ def run_nav_replay(
         base_route = chosen_route
 
     entry_ras_pt = [round(v, 4) for v in lps_to_ras(split_tree._node_pos[start_node_id].tolist())]
-    if guide_radius_mm is None:
-        guide_mode = "auto"
-        reported_guide_radius = _resolve_auto_guide_radius_mm(
-            split_tree, base_route, start_node_id, target_node_id
-        )
-        env_guide: float | str = "auto"
-    else:
-        guide_mode = "explicit_mm"
-        reported_guide_radius = guide_radius_mm
-        env_guide = guide_radius_mm
+    guide_mode = "auto" if guide_radius_mm is None else "explicit_mm"
+    env_guide: float | str = "auto" if guide_radius_mm is None else guide_radius_mm
 
     env = TreeNavEnv(
         split_asset,
@@ -517,6 +531,13 @@ def run_nav_replay(
         guide_radius_mm=env_guide,
         max_steps=max_steps,
         device="cpu",
+    )
+    reported_guide_radius = (
+        _resolve_auto_guide_radius_mm(
+            split_tree, base_route, start_node_id, target_node_id, env.start_node
+        )
+        if guide_radius_mm is None
+        else guide_radius_mm
     )
     replay = record(env, FollowPolicy(), steps=max_steps)
 
@@ -625,6 +646,7 @@ def run_nav_replay(
         "method": LUMEN_REPLAY_METHOD,
         "lumen_commit": LUMEN_SOURCE_COMMIT,
         "newton_commit": NEWTON_SOURCE_COMMIT,
+        "warp_version": str(wp.__version__),
         "clinical_validation": False,
         "device_calibrated": False,
         "operator_confirmation_required": True,

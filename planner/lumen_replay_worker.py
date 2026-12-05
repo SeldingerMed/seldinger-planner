@@ -13,7 +13,7 @@ from planner.lumen_replay_contract import (
     MAX_REPLAY_INPUT_BYTES,
     MAX_REPLAY_OUTPUT_BYTES,
 )
-from planner.lumen_worker import _load_vessel_mask
+from planner.lumen_worker import _load_vessel_mask, _run_bounded_worker
 
 ROOT = Path(__file__).resolve().parents[1]
 LUMEN_SOLVER_PYTHON = ROOT / ".runtime/lumen-solver-runtime/bin/python"
@@ -50,104 +50,6 @@ def compute_lumen_replay_job(job, *, blob_dir):
     return result
 
 
-def _capture_worker(payload: bytes, env: dict[str, str]):
-    """POSIX bounded pipes: service input and both output streams concurrently."""
-    import os
-    import selectors
-    import signal
-    import subprocess
-    import time
-
-    deadline = time.monotonic() + DEADLINE_SECONDS
-    selector = selectors.DefaultSelector()
-    try:
-        process = subprocess.Popen(
-            [str(LUMEN_SOLVER_PYTHON), "-m", "planner.lumen_replay_worker"],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            cwd=ROOT,
-            env=env,
-            shell=False,
-            start_new_session=True,
-        )
-    except BaseException:
-        selector.close()
-        raise
-    completed = False
-    stdout = bytearray()
-    counts = {"stdout": 0, "stderr": 0}
-    offset = 0
-    assert process.stdin is not None and process.stdout is not None and process.stderr is not None
-    streams = (process.stdin, process.stdout, process.stderr)
-
-    def close_stream(stream):
-        selector.unregister(stream)
-        stream.close()
-
-    try:
-        for name, stream in zip(("stdin", "stdout", "stderr"), streams, strict=True):
-            os.set_blocking(stream.fileno(), False)
-            selector.register(
-                stream,
-                selectors.EVENT_WRITE if name == "stdin" else selectors.EVENT_READ,
-                (name, stream),
-            )
-        while selector.get_map():
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise RuntimeError("Lumen solver worker exceeded its deadline")
-            for key, _events in selector.select(remaining):
-                name, stream = key.data
-                if name == "stdin":
-                    try:
-                        offset += os.write(stream.fileno(), memoryview(payload)[offset:])
-                    except BlockingIOError:
-                        continue
-                    except BrokenPipeError:
-                        close_stream(stream)
-                        continue
-                    if offset == len(payload):
-                        close_stream(stream)
-                else:
-                    try:
-                        chunk = os.read(
-                            stream.fileno(),
-                            min(8192, MAX_REPLAY_OUTPUT_BYTES + 1 - counts[name]),
-                        )
-                    except BlockingIOError:
-                        continue
-                    if not chunk:
-                        close_stream(stream)
-                        continue
-                    counts[name] += len(chunk)
-                    if counts[name] > MAX_REPLAY_OUTPUT_BYTES:
-                        raise RuntimeError("Lumen solver worker exceeded its output bound")
-                    if name == "stdout":
-                        stdout.extend(chunk)
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise RuntimeError("Lumen solver worker exceeded its deadline")
-        code = process.wait(timeout=remaining)
-        completed = True
-        return code, bytes(stdout)
-    finally:
-        selector.close()
-        try:
-            if not completed:
-                try:
-                    os.killpg(process.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                try:
-                    process.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    pass
-        finally:
-            for stream in streams:
-                stream.close()
-
-
 def _safe_warp_cache_dir() -> str | None:
     """Return a non-symlink directory for caching compiled Warp CPU kernels."""
     import os
@@ -161,44 +63,20 @@ def _safe_warp_cache_dir() -> str | None:
 
 
 def run_local_lumen_replay(job, *, blob_dir):
-    import os
-    import subprocess
-
-    if not LUMEN_SOLVER_PYTHON.is_file():
-        raise RuntimeError("Isolated Lumen solver runtime is not installed")
-    payload = encoded({"job": job, "blob_dir": str(Path(blob_dir).absolute())})
-    if len(payload.encode()) > MAX_REPLAY_INPUT_BYTES:
-        raise ValueError("Lumen replay job exceeds its input bound")
-    env = {
-        key: os.environ[key]
-        for key in ("PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TMP", "TEMP")
-        if key in os.environ
-    }
-    env["PYTHONPATH"] = str(ROOT)
     warp_cache = _safe_warp_cache_dir()
-    if warp_cache is not None:
-        env["WARP_CACHE_DIR"] = warp_cache
-    for key in (
-        "OMP_NUM_THREADS",
-        "OPENBLAS_NUM_THREADS",
-        "MKL_NUM_THREADS",
-        "VECLIB_MAXIMUM_THREADS",
-    ):
-        env[key] = "1"
-    try:
-        returncode, stdout = _capture_worker(payload.encode(), env)
-    except (OSError, subprocess.TimeoutExpired):
-        raise RuntimeError("Lumen solver worker failed or exceeded its deadline") from None
-    if returncode != 0:
-        raise RuntimeError("Lumen solver worker failed")
-    try:
-        result = json.loads(stdout)
-        if not isinstance(result, dict):
-            raise TypeError("Invalid Lumen replay response")
-        encoded(result)
-    except (ValueError, TypeError):
-        raise RuntimeError("Lumen solver worker returned invalid evidence") from None
-    return result
+    extra_env = {"WARP_CACHE_DIR": warp_cache} if warp_cache is not None else None
+    return _run_bounded_worker(
+        python_path=LUMEN_SOLVER_PYTHON,
+        module_name="planner.lumen_replay_worker",
+        job=job,
+        blob_dir=blob_dir,
+        max_input_bytes=MAX_REPLAY_INPUT_BYTES,
+        max_output_bytes=MAX_REPLAY_OUTPUT_BYTES,
+        deadline_seconds=DEADLINE_SECONDS,
+        runtime_label="Isolated Lumen solver runtime",
+        worker_label="Lumen solver worker",
+        extra_env=extra_env,
+    )
 
 
 def main():

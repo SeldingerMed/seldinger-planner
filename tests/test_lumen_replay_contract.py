@@ -15,6 +15,7 @@ from planner.lumen_replay_contract import (
     MAX_WIRE_NODES,
     NEWTON_SOURCE_COMMIT,
     PHYSICS_DISCLOSURE,
+    WARP_VERSION,
     validate_nav_replay_result,
 )
 
@@ -101,6 +102,7 @@ def _sample_result(job):
         "method": LUMEN_REPLAY_METHOD,
         "lumen_commit": LUMEN_SOURCE_COMMIT,
         "newton_commit": NEWTON_SOURCE_COMMIT,
+        "warp_version": WARP_VERSION,
         "clinical_validation": False,
         "device_calibrated": False,
         "operator_confirmation_required": True,
@@ -210,9 +212,34 @@ def test_validate_nav_replay_result_rejects_tampered_fields():
     with pytest.raises(ValueError, match="target_snap_distance_mm"):
         validate_nav_replay_result(bad, job)
 
+    # Warp version mismatch
+    bad = copy.deepcopy(base)
+    bad["warp_version"] = "0.0.0"
+    with pytest.raises(ValueError, match="provenance"):
+        validate_nav_replay_result(bad, job)
+
+    # Operator entry_ras drifts past snap tolerance
+    op_job = _sample_job(entry_ras=[0.0, 0.0, 0.0], wire="micro")
+    op_res = _sample_result(op_job)
+    validate_nav_replay_result(op_res, op_job)
+    bad = copy.deepcopy(op_res)
+    bad["entry_ras"] = [50.0, 0.0, 0.0]
+    with pytest.raises(ValueError, match="entry_ras"):
+        validate_nav_replay_result(bad, op_job)
+
 
 def test_worst_case_replay_payload_fits_output_byte_bound():
+    route_poly = [
+        [round(-120.1234 + i * 0.9, 4), round(-100.4321 + i * 0.5, 4), round(10.0 + i * 1.1, 4)]
+        for i in range(MAX_ROUTE_POINTS)
+    ]
+    target_pt = [
+        round(route_poly[-1][0] + 0.5, 4),
+        route_poly[-1][1],
+        route_poly[-1][2],
+    ]
     job = _sample_job(max_steps=300)
+    job["parameters"]["target_ras"] = target_pt
     frames = []
     for step_idx in range(MAX_STORED_FRAMES):
         step = step_idx * 2
@@ -242,10 +269,6 @@ def test_worst_case_replay_payload_fits_output_byte_bound():
                 ),
             }
         )
-    route_poly = [
-        [round(-120.1234 + i * 0.9, 4), round(-100.4321 + i * 0.5, 4), round(10.0 + i * 1.1, 4)]
-        for i in range(MAX_ROUTE_POINTS)
-    ]
     stalls = [
         {
             "step": frames[i]["step"],
@@ -260,6 +283,7 @@ def test_worst_case_replay_payload_fits_output_byte_bound():
         "method": LUMEN_REPLAY_METHOD,
         "lumen_commit": LUMEN_SOURCE_COMMIT,
         "newton_commit": NEWTON_SOURCE_COMMIT,
+        "warp_version": WARP_VERSION,
         "clinical_validation": False,
         "device_calibrated": False,
         "operator_confirmation_required": True,
@@ -268,13 +292,9 @@ def test_worst_case_replay_payload_fits_output_byte_bound():
         "grid_shape": [512, 512, 512],
         "tree_cache_hit": True,
         "wall_error_mm": {"median_mm": 0.1234, "p95_mm": 0.4567, "max_mm": 0.9876},
-        "target_ras": [10.0, 0.0, 40.0],
+        "target_ras": list(target_pt),
         "snapped_target_ras": list(route_poly[-1]),
-        "target_snap_distance_mm": round(
-            sum((a - b) ** 2 for a, b in zip([10.0, 0.0, 40.0], route_poly[-1], strict=True))
-            ** 0.5,
-            4,
-        ),
+        "target_snap_distance_mm": 0.5,
         "entry_source": "auto_caudal",
         "entry_ras": list(route_poly[0]),
         "wire_start_ras": list(route_poly[0]),
