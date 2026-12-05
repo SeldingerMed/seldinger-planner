@@ -241,3 +241,61 @@ def test_rank_access_routes_rejects_far_target_and_non_mm():
         rank_access_routes(mask, affine, target_ras=[0.0, 0.0, 20.0], spatial_units="unknown")
     with pytest.raises(ValueError, match="too far"):
         rank_access_routes(mask, affine, target_ras=[120.0, 120.0, 120.0], error_samples=5_000)
+
+
+def test_corrupt_cache_file_falls_back_to_reextraction(tmp_path):
+    mask, affine = _y_bifurcation_mask()
+    mask_hash = hashlib.sha256(mask.tobytes()).hexdigest()
+    cache_path = tmp_path / "lumen-cache" / f"{mask_hash}.json.gz"
+    cache_path.parent.mkdir(parents=True)
+    # Write a truncated gzip stream (raises EOFError/zlib.error on read).
+    cache_path.write_bytes(b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x02\xff\xab\x56")
+
+    result = rank_access_routes(
+        mask,
+        affine,
+        target_ras=[15.0, 3.8, 50.0],
+        entry_ras=[0.0, 0.0, -2.0],
+        mask_sha256=mask_hash,
+        cache_path=cache_path,
+        error_samples=10_000,
+    )
+    assert result["tree_summary"]["cache_hit"] is False
+    # After recovery, a fresh valid cache file is written and hits on the next call.
+    second = rank_access_routes(
+        mask,
+        affine,
+        target_ras=[15.0, 3.8, 50.0],
+        entry_ras=[0.0, 0.0, -2.0],
+        mask_sha256=mask_hash,
+        cache_path=cache_path,
+        error_samples=10_000,
+    )
+    assert second["tree_summary"]["cache_hit"] is True
+
+
+def test_guide_parking_stops_at_first_narrow_intermediate_segment():
+    from types import SimpleNamespace
+
+    from planner.lumen_routes import _guide_parking_for_segments
+
+    def fake_edge(radius):
+        return SimpleNamespace(lf=SimpleNamespace(R=np.full((4, 8), radius, dtype=float)))
+
+    # Prefix radii [3.5, 1.0, 3.5] followed by target segment [1.5]:
+    # a 2.5 mm guide must stop after segment 0, never crossing the 1.0 mm stenosis.
+    tree = SimpleNamespace(edges=[fake_edge(3.5), fake_edge(1.0), fake_edge(3.5), fake_edge(1.5)])
+    segments = [(0, 0.0, 10.0), (1, 0.0, 8.0), (2, 0.0, 12.0), (3, 0.0, 15.0)]
+    seg_lengths = [10.0, 8.0, 12.0, 15.0]
+    seg_pts_lps = [
+        np.array([[0.0, 0.0, 0.0], [0.0, 0.0, 10.0]]),
+        np.array([[0.0, 0.0, 10.0], [0.0, 0.0, 18.0]]),
+        np.array([[0.0, 0.0, 18.0], [0.0, 0.0, 30.0]]),
+        np.array([[0.0, 0.0, 30.0], [0.0, 0.0, 45.0]]),
+    ]
+    parking = _guide_parking_for_segments(
+        tree, segments, seg_lengths, seg_pts_lps, 45.0, guide_radius_mm=2.5
+    )
+    assert parking["distance_from_entry_mm"] == 10.0
+    assert parking["distal_micro_travel_mm"] == 35.0
+    assert parking["park_ras"] == [0.0, 0.0, 10.0]

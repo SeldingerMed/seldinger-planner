@@ -19,9 +19,9 @@ LUMEN_SOURCE_COMMIT = "199ed5a7feb9a3ac77fd889f892e0815bbb1e6d5"
 MAX_CANDIDATE_ROUTES = 5
 MAX_ROUTE_POINTS = 128
 MAX_TREE_EDGES = 256
-MAX_TREE_EDGE_POINTS = 32
+MAX_TREE_EDGE_POINTS = 24
 MAX_LUMEN_INPUT_BYTES = 16384
-MAX_LUMEN_OUTPUT_BYTES = 262144
+MAX_LUMEN_OUTPUT_BYTES = 524288
 MIN_GUIDE_RADIUS_MM = 0.5
 MAX_GUIDE_RADIUS_MM = 15.0
 MAX_COORD_MM = 1e6
@@ -395,8 +395,11 @@ def validate_access_routes_result(value, job):
     if math.dist(target_pt, req_target) > 1e-3:
         raise ValueError("Result target_ras does not match requested target_ras")
     snapped_target = _point3(value["snapped_target_ras"], "snapped_target_ras")
-    if _finite_number(value["target_snap_distance_mm"], "target_snap_distance_mm") < 0:
+    snap_distance = _finite_number(value["target_snap_distance_mm"], "target_snap_distance_mm")
+    if snap_distance < 0:
         raise ValueError("Negative target_snap_distance_mm")
+    if abs(snap_distance - math.dist(target_pt, snapped_target)) > 1e-3:
+        raise ValueError("target_snap_distance_mm does not match target and snapped target")
     _validate_wall_error(value["wall_error_mm"])
     tree_edge_ids = _validate_tree_summary(value["tree_summary"])
 

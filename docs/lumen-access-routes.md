@@ -16,6 +16,8 @@ env -u PYTHONPATH SELDINGER_RUN_LUMEN_TESTS=1 .runtime/lumen-runtime/bin/python 
 
 This runtime does not install Newton, Warp, PyTorch, or trained model weights. Missing runtimes fail closed rather than substituting synthetic values.
 
+Note on archive hash stability: `requirements/lumen.in` pins `seldinger-lumen` at an immutable commit SHA (`199ed5a7feb9a3ac77fd889f892e0815bbb1e6d5`) via GitHub's archive endpoint. Because GitHub generates commit archives on demand, if GitHub changes gzip archive serialization, regenerate `requirements/lumen.txt` with `uv pip compile requirements/lumen.in --python-version 3.11 --generate-hashes -o requirements/lumen.txt` (or pin a published release wheel/sdist once `seldinger-lumen` ships release artifacts).
+
 ## Coordinate frame boundary
 
 Seldinger Planner stores source volumes, masks, landmarks, and C-arm projection geometry in patient **RAS** millimeters (`+x` right, `+y` anterior, `+z` superior). Lumen's `scan_import` pipeline operates in DICOM **LPS** millimeters (`+x` left, `+y` posterior, `+z` superior).

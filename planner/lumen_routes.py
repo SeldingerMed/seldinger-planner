@@ -19,6 +19,7 @@ import json
 import math
 import os
 import tempfile
+import zlib
 from pathlib import Path
 
 import numpy as np
@@ -149,7 +150,7 @@ def _read_cached_asset(cache_path: Path, *, mask_sha256: str, grid_shape: list[i
         if not asset.edges or len(asset.edges) > MAX_TREE_EDGES:
             return None
         return asset, wall_error
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, EOFError, zlib.error, AttributeError):
         return None
 
 
@@ -485,10 +486,11 @@ def _guide_parking_for_segments(
         dist_mm = 0.0
         running = 0.0
         for idx in range(full_prefix_count):
+            if mean_radii[idx] < radius_mm:
+                break
             running += seg_lengths[idx]
-            if mean_radii[idx] >= radius_mm:
-                park_seg_end = idx + 1
-                dist_mm = running
+            park_seg_end = idx + 1
+            dist_mm = running
         return park_seg_end, dist_mm
 
     if guide_radius_mm is not None:

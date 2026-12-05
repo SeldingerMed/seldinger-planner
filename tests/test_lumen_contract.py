@@ -11,6 +11,11 @@ from planner.lumen_contract import (
     LUMEN_ALGORITHM_VERSION,
     LUMEN_METHOD,
     LUMEN_SOURCE_COMMIT,
+    MAX_CANDIDATE_ROUTES,
+    MAX_LUMEN_OUTPUT_BYTES,
+    MAX_ROUTE_POINTS,
+    MAX_TREE_EDGE_POINTS,
+    MAX_TREE_EDGES,
     affine_ras_to_lps,
     encoded,
     lps_to_ras,
@@ -263,3 +268,51 @@ def test_validate_access_routes_result_enforces_safety_and_consistency():
     bad["routes"].append(r2)
     with pytest.raises(ValueError, match="non-decreasing"):
         validate_access_routes_result(bad, job)
+
+    # Tampered target_snap_distance_mm rejected.
+    bad = copy.deepcopy(base)
+    bad["target_snap_distance_mm"] = 2.5
+    with pytest.raises(ValueError, match="target_snap_distance_mm"):
+        validate_access_routes_result(bad, job)
+
+
+def test_worst_case_tree_and_routes_fit_within_output_bound():
+    job = _sample_job(max_routes=MAX_CANDIDATE_ROUTES)
+    res = _sample_result(job)
+    res["tree_summary"]["node_count"] = MAX_TREE_EDGES + 1
+    res["tree_summary"]["edge_count"] = MAX_TREE_EDGES
+    res["tree_summary"]["edges"] = [
+        {
+            "edge_id": f"e{idx:03d}",
+            "node_a": f"n{idx:03d}",
+            "node_b": f"n{idx + 1:03d}",
+            "length_mm": 12.345,
+            "median_diameter_mm": 3.456,
+            "polyline_ras": [
+                [round(-123.4567 + step * 0.5, 4), round(234.5678, 4), round(-345.6789, 4)]
+                for step in range(MAX_TREE_EDGE_POINTS)
+            ],
+        }
+        for idx in range(MAX_TREE_EDGES)
+    ]
+    base_route = res["routes"][0]
+    route_poly = [
+        [
+            round(10.0 * k / (MAX_ROUTE_POINTS - 1), 4),
+            round(20.0 * k / (MAX_ROUTE_POINTS - 1), 4),
+            round(40.0 * k / (MAX_ROUTE_POINTS - 1), 4),
+        ]
+        for k in range(MAX_ROUTE_POINTS)
+    ]
+    routes = []
+    for rank in range(1, MAX_CANDIDATE_ROUTES + 1):
+        r = copy.deepcopy(base_route)
+        r["rank"] = rank
+        r["edge_ids"] = [f"e{i:03d}" for i in range(12)]
+        r["polyline_ras"] = copy.deepcopy(route_poly)
+        r["entry_ras"] = list(route_poly[0])
+        routes.append(r)
+    res["routes"] = routes
+    encoded_bytes = len(encoded(res).encode("utf-8"))
+    assert encoded_bytes <= MAX_LUMEN_OUTPUT_BYTES
+    validate_access_routes_result(res, job)
