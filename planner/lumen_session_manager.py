@@ -22,6 +22,19 @@ from planner.lumen_session_worker import LocalLumenSessionClient
 IDLE_TTL_SECONDS = 300.0
 HARD_TTL_SECONDS = 900.0
 
+_MANAGERS_LOCK = threading.Lock()
+_MANAGERS: weakref.WeakSet[LumenSessionManager] = weakref.WeakSet()
+
+
+def _close_all_managers() -> None:
+    with _MANAGERS_LOCK:
+        managers = list(_MANAGERS)
+    for mgr in managers:
+        mgr.close_all()
+
+
+atexit.register(_close_all_managers)
+
 
 class SessionBusyError(RuntimeError):
     """Raised when an interactive session slot or in-flight command is busy."""
@@ -82,15 +95,8 @@ class LumenSessionManager:
         self._lock = threading.Lock()
         self._active: _ManagedSession | None = None
         self._in_flight = False
-
-        self_ref = weakref.ref(self)
-
-        def _cleanup_on_exit() -> None:
-            mgr = self_ref()
-            if mgr is not None:
-                mgr.close_all()
-
-        atexit.register(_cleanup_on_exit)
+        with _MANAGERS_LOCK:
+            _MANAGERS.add(self)
 
     def _is_expired(self, session: _ManagedSession, now: float) -> bool:
         if not getattr(session.client, "alive", False):
@@ -133,8 +139,8 @@ class LumenSessionManager:
 
         client = None
         try:
-            client = self._client_factory()
             try:
+                client = self._client_factory()
                 raw_state = client.start(job, blob_dir=blob_dir)  # type: ignore[attr-defined]
             except ValueError as exc:
                 raise SessionCommandInvalidError(
@@ -274,19 +280,27 @@ class LumenSessionManager:
                 )
 
             done = bool(validated["done"])
+            now_after = self._monotonic()
+            if not done and now_after - session.created_at > self._hard_ttl:
+                with self._lock:
+                    if self._active is session:
+                        self._active = None
+                        terminate_client = session.client
+                    self._in_flight = False
+                _close_quietly(terminate_client)
+                raise SessionNotFoundError("Interactive navigation session not found or expired")
+
             with self._lock:
                 if done:
                     if self._active is session:
                         self._active = None
                         terminate_client = session.client
                 elif self._active is session:
-                    session.last_used_at = self._monotonic()
+                    session.last_used_at = now_after
                 self._in_flight = False
             _close_quietly(terminate_client)
             return session.dependencies, session.parameters, validated, not done
-        except SessionCommandInvalidError:
-            raise
-        except SessionConflictError:
+        except (SessionCommandInvalidError, SessionConflictError, SessionNotFoundError):
             raise
         except BaseException:
             with self._lock:

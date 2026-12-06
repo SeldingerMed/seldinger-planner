@@ -727,6 +727,20 @@ def test_validation_422_and_sanitized_503_on_tampered_or_failing_worker(tmp_path
     assert r_secret.status_code == 503
     assert "/secret/private/path" not in r_secret.text
 
+    # Factory exception (e.g. ImportError) is normalized to sanitized 503.
+    def broken_factory():
+        raise ImportError("missing optional module /private/path")
+
+    _app_f, client_f, case_f, _l5, _ = _fixture(
+        tmp_path / "broken_factory", monkeypatch, factory=broken_factory
+    )
+    r_factory = client_f.post(
+        f"/api/cases/{case_f['case_id']}/lumen/nav-sessions",
+        json=_start_payload(case_f),
+    )
+    assert r_factory.status_code == 503
+    assert "/private/path" not in r_factory.text
+
 
 def test_app_shutdown_closes_active_session(tmp_path, monkeypatch):
     created: list[_FakeSessionClient] = []
