@@ -25,6 +25,21 @@ Every interactive session snapshot carries `clinical_validation: false`, `device
 - Redirects C-level `fd 1` to `/dev/null` and streams length-bounded NDJSON over a duplicated output descriptor so Warp/Newton banners never corrupt responses.
 - Enforces strict per-command deadlines (`120` s start, `60` s move/view/finish), bounded request (`16` KiB) and response (`256` KiB) sizes, allowlisted environment with single-thread BLAS/OMP, and process-group `SIGKILL` teardown on close, timeout, or error.
 
+## Local HTTP API and session lifecycle
+
+All endpoints require confirmed millimeter source geometry, a current accepted `vessel` mask, and matching `artifact_version` / `reference_revision`, and emit `Cache-Control: no-store`:
+
+- `POST /api/cases/{case_id}/lumen/nav-sessions`: start one interactive session (`target_ras`, optional `entry_ras`, `wire`, optional `guide_radius_mm`, `max_steps`, `initial_lao_deg`, `initial_cra_deg`).
+- `POST /api/cases/{case_id}/lumen/nav-sessions/{session_id}/move`: push/pull (`advance_mm` in `[-20, 20]`) and turn (`rotate_deg` in `[-180, 180]`).
+- `POST /api/cases/{case_id}/lumen/nav-sessions/{session_id}/view`: adjust simulated C-arm angles (`lao_deg` in `[-90, 90]`, `cra_deg` in `[-45, 45]`, optional `field_mm` in `[20, 400]`) at zero procedure steps.
+- `POST /api/cases/{case_id}/lumen/nav-sessions/{session_id}/finish`: end the attempt with operator claim (`reached: true | false`); the simulator independently judges arrival and flags false claims.
+- `DELETE /api/cases/{case_id}/lumen/nav-sessions/{session_id}`: close the active session subprocess and release its slot.
+
+Lifecycle bounds (`planner.lumen_session_manager`):
+
+- At most one active interactive session at a time (`429` when another session, command, or native inference job is running).
+- Idle TTL (`300` s) and hard session TTL (`900` s), plus automatic worker termination on terminal state (`done: true`), mid-session case/source/mask drift (`409`), worker failure or contract validation failure (`503`), and server shutdown.
+
 ## Verify locally
 
 ```sh
