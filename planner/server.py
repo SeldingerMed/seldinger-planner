@@ -73,6 +73,7 @@ def build_app(
     anatomy_runner=None,
     lumen_runner=None,
     lumen_replay_runner=None,
+    lumen_session_factory=None,
     projection_series_store=None,
     projection_frame_store=None,
 ):
@@ -295,6 +296,16 @@ def build_app(
 
     read_lumen_replay = register_lumen_replay_routes(
         app, db_path, image_sources, read_case, results_dir, runner=lumen_replay_runner
+    )
+    from planner.lumen_session_server import register_lumen_session_routes
+
+    register_lumen_session_routes(
+        app,
+        db_path,
+        image_sources,
+        read_case,
+        results_dir,
+        session_factory=lumen_session_factory,
     )
     from planner.territory_workflow_server import register_territory_workflow_routes
 
