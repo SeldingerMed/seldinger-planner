@@ -119,6 +119,13 @@ def test_interactive_session_move_view_and_false_claim_lifecycle():
     png0 = base64.b64decode(snap0["fluoro_png_base64"])
     assert png0.startswith(b"\x89PNG\r\n\x1a\n")
 
+    # No-op move consumes zero steps/commands and reuses the cached PNG frame.
+    snap_noop = sess.move(0.0, 0.0)
+    validate_session_snapshot(snap_noop, job)
+    assert snap_noop["step"] == 0
+    assert snap_noop["command_count"] == 0
+    assert snap_noop["fluoro_png_base64"] == snap0["fluoro_png_base64"]
+
     # Small push + rotate advances simulation steps without reaching the target yet.
     snap1 = sess.move(1.0, 30.0)
     validate_session_snapshot(snap1, job)

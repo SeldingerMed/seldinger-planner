@@ -209,6 +209,8 @@ def validate_session_snapshot(value, job):
         raise ValueError("Session entry_source disagrees with request parameters")
     entry_pt = _point3(value["entry_ras"], "entry_ras")
     if params.get("entry_ras") is not None:
+        # entry_ras stores the snapped vascular-tree node position bounded by MAX_ENTRY_SNAP_MM
+        # in InteractiveNavSession.__init__, mirroring planner.lumen_replay_contract.
         req_entry = _point3(params["entry_ras"], "requested entry_ras")
         if math.dist(entry_pt, req_entry) > MAX_ENTRY_SNAP_MM + 1e-3:
             raise ValueError("Session entry_ras exceeds snap tolerance from requested entry_ras")

@@ -41,7 +41,6 @@ class LocalLumenSessionClient:
         self._lock = threading.Lock()
         self._process: subprocess.Popen[bytes] | None = None
         self._closed = False
-        self._stderr_bytes = 0
         self._stdout_buf = bytearray()
 
     @property
@@ -89,6 +88,7 @@ class LocalLumenSessionClient:
             self._terminate_unlocked()
             raise SessionWorkerError("Lumen interactive worker emitted unsolicited output")
 
+        stderr_bytes = 0
         deadline = time.monotonic() + deadline_seconds
         selector = selectors.DefaultSelector()
         offset = 0
@@ -153,8 +153,8 @@ class LocalLumenSessionClient:
                         if not chunk:
                             selector.unregister(proc.stderr)
                             continue
-                        self._stderr_bytes += len(chunk)
-                        if self._stderr_bytes > MAX_STDERR_BYTES:
+                        stderr_bytes += len(chunk)
+                        if stderr_bytes > MAX_STDERR_BYTES:
                             raise SessionWorkerError(
                                 "Lumen interactive worker exceeded its stderr bound"
                             )

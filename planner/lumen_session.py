@@ -236,14 +236,13 @@ class InteractiveNavSession:
             max_calls=max(400, max_steps * 4),
         )
         self._session = Session(task, agent="operator", size=FLUORO_IMAGE_SIZE, env=env, seed=0)
-        if init_lao != 0.0 or init_cra != 0.0:
-            self._session.view = render.View(
-                init_lao,
-                init_cra,
-                self._session._home,
-                self._session._home_field,
-                FLUORO_IMAGE_SIZE,
-            )
+        self._session.view = render.View(
+            init_lao,
+            init_cra,
+            self._session._home,
+            self._session._home_field,
+            FLUORO_IMAGE_SIZE,
+        )
 
         self._job_sha256 = job_sha256
         self._grid_shape = [int(n) for n in vessel_mask.shape]
@@ -288,6 +287,8 @@ class InteractiveNavSession:
         self._diverged = False
         self._command_count = 0
         self._last_message = "Interactive session ready."
+        self._cached_fluoro_key: tuple | None = None
+        self._cached_fluoro_b64: str | None = None
 
     def _sync_after_step(self) -> None:
         env = self._session.env
@@ -327,6 +328,9 @@ class InteractiveNavSession:
         rot = _checked_float(rotate_deg, -MAX_ROTATE_DEG, MAX_ROTATE_DEG, "rotate_deg")
         if self._session.done:
             self._last_message = "Session has already ended."
+            return self.snapshot()
+        if adv == 0.0 and rot == 0.0:
+            self._last_message = "No wire movement requested."
             return self.snapshot()
         env = self._session.env
         step_mm = float(env.max_insertion)
@@ -421,8 +425,21 @@ class InteractiveNavSession:
         field_r = round(float(view.field_mm), 1)
         fluoro_b64: str | None = None
         if not diverged:
-            png_bytes = sess.image()
-            fluoro_b64 = base64.b64encode(png_bytes).decode("ascii")
+            fluoro_key = (
+                lao_r,
+                cra_r,
+                field_r,
+                tuple(round(float(c), 4) for c in view.center),
+                int(env.steps),
+                tuple(tuple(pt) for pt in nodes_ras),
+            )
+            if self._cached_fluoro_key == fluoro_key and self._cached_fluoro_b64 is not None:
+                fluoro_b64 = self._cached_fluoro_b64
+            else:
+                png_bytes = sess.image()
+                fluoro_b64 = base64.b64encode(png_bytes).decode("ascii")
+                self._cached_fluoro_key = fluoro_key
+                self._cached_fluoro_b64 = fluoro_b64
             fed_now = float(sess._base_s() - sess._start_s)
             if math.isfinite(fed_now):
                 self._last_wire_fed_mm = round(fed_now, 2)
