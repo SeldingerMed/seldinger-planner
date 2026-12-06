@@ -54,7 +54,7 @@ export const MAX_FIELD_MM = 400.0;
 export const MIN_SESSION_MAX_STEPS = 40;
 export const MAX_SESSION_MAX_STEPS = 400;
 export const DEFAULT_SESSION_MAX_STEPS = 200;
-export const MAX_ROUTE_POINTS = 160;
+export const MAX_ROUTE_POINTS = 128;
 export const MAX_FLUORO_PNG_BYTES = 196608;
 
 const WIRE_RADIUS_MM: Record<LumenResolvedWire, number> = {
